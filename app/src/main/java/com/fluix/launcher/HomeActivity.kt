@@ -1,5 +1,6 @@
 package com.fluix.launcher
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.LauncherApps
@@ -91,6 +92,7 @@ import kotlinx.coroutines.withContext
 
 data class AppEntry(
     val packageName: String,
+    val componentName: String,
     val label: String,
     val icon: Bitmap
 )
@@ -116,32 +118,36 @@ class HomeActivity : FragmentActivity() {
 
     private fun applyWindowBlur(progress: Float) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val radius = if (progress <= 0.01f) 0 else (prefs.drawerBlur * progress).toInt()
-            window.setBackgroundBlurRadius(radius)
+            runCatching {
+                val radius = if (progress <= 0.01f) 0 else (prefs.drawerBlur * progress).toInt()
+                window.setBackgroundBlurRadius(radius)
+            }
         }
     }
 
     private fun promptBiometric(onSuccess: () -> Unit) {
-        val executor = ContextCompat.getMainExecutor(this)
-        val prompt = BiometricPrompt(
-            this,
-            executor,
-            object : BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                    super.onAuthenticationSucceeded(result)
-                    onSuccess()
+        runCatching {
+            val executor = ContextCompat.getMainExecutor(this)
+            val prompt = BiometricPrompt(
+                this,
+                executor,
+                object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                        super.onAuthenticationSucceeded(result)
+                        onSuccess()
+                    }
                 }
-            }
-        )
-        val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("Unlock Private Apps")
-            .setSubtitle("Authenticate to reveal hidden apps")
-            .setAllowedAuthenticators(
-                BiometricManager.Authenticators.BIOMETRIC_STRONG or
-                    BiometricManager.Authenticators.DEVICE_CREDENTIAL
             )
-            .build()
-        prompt.authenticate(info)
+            val info = BiometricPrompt.PromptInfo.Builder()
+                .setTitle("Unlock Private Apps")
+                .setSubtitle("Authenticate to reveal hidden apps")
+                .setAllowedAuthenticators(
+                    BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                        BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                )
+                .build()
+            prompt.authenticate(info)
+        }
     }
 }
 
@@ -309,7 +315,7 @@ private fun HomeScreen(
                                         modifier = Modifier
                                             .weight(1f)
                                             .combinedClickable(
-                                                onClick = { launchApp(context, prefs, app.packageName) },
+                                                onClick = { launchApp(context, prefs, app) },
                                                 onLongClick = {
                                                     prefs.togglePrivate(app.packageName)
                                                     privateSet = prefs.privatePackages()
@@ -368,11 +374,11 @@ private fun HomeScreen(
                     }
 
                     if (privateUnlocked) {
-                        items(privateApps, key = { "priv_" + it.packageName }) { app ->
+                        items(privateApps, key = { "priv_" + it.componentName }) { app ->
                             AppRow(
                                 app = app,
                                 shape = iconShape,
-                                onClick = { launchApp(context, prefs, app.packageName) },
+                                onClick = { launchApp(context, prefs, app) },
                                 onLongClick = {
                                     prefs.togglePrivate(app.packageName)
                                     privateSet = prefs.privatePackages()
@@ -381,11 +387,11 @@ private fun HomeScreen(
                         }
                     }
 
-                    items(visibleApps, key = { it.packageName }) { app ->
+                    items(visibleApps, key = { it.componentName }) { app ->
                         AppRow(
                             app = app,
                             shape = iconShape,
-                            onClick = { launchApp(context, prefs, app.packageName) },
+                            onClick = { launchApp(context, prefs, app) },
                             onLongClick = {
                                 prefs.togglePrivate(app.packageName)
                                 privateSet = prefs.privatePackages()
@@ -442,7 +448,7 @@ private fun HomeScreen(
                         keyboardActions = KeyboardActions(onGo = {
                             val first = visibleApps.firstOrNull()
                             if (first != null) {
-                                launchApp(context, prefs, first.packageName)
+                                launchApp(context, prefs, first)
                             } else if (query.isNotBlank()) {
                                 val url = "https://www.google.com/search?q=" + Uri.encode(query)
                                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
@@ -565,23 +571,37 @@ private fun shapeFor(shape: IconShape): Shape = when (shape) {
     IconShape.SQUARE -> RoundedCornerShape(6.dp)
 }
 
-private fun launchApp(context: Context, prefs: Prefs, packageName: String) {
-    val intent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return
-    prefs.recordLaunch(packageName)
+private fun launchApp(context: Context, prefs: Prefs, app: AppEntry) {
+    runCatching {
+        val la = context.getSystemService(LauncherApps::class.java)
+        val cn = ComponentName.unflattenFromString(app.componentName)
+        if (la != null && cn != null) {
+            la.startMainActivity(cn, Process.myUserHandle(), null, null)
+            prefs.recordLaunch(app.packageName)
+            return
+        }
+    }
+    val intent = context.packageManager.getLaunchIntentForPackage(app.packageName) ?: return
+    prefs.recordLaunch(app.packageName)
     context.startActivity(intent)
 }
 
 private suspend fun loadInstalledApps(context: Context): List<AppEntry> = withContext(Dispatchers.IO) {
     val la = context.getSystemService(LauncherApps::class.java) ?: return@withContext emptyList()
-    la.getActivityList(null, Process.myUserHandle())
-        .map { info ->
-            AppEntry(
-                packageName = info.applicationInfo.packageName,
-                label = info.label.toString(),
-                icon = info.getIcon(0).toBitmap(96, 96)
-            )
-        }
-        .sortedBy { it.label.lowercase() }
+    runCatching {
+        la.getActivityList(null, Process.myUserHandle())
+            .map { info ->
+                val bmp = runCatching { info.getIcon(0)?.toBitmap(96, 96) }.getOrNull()
+                    ?: Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
+                AppEntry(
+                    packageName = info.applicationInfo.packageName,
+                    componentName = info.componentName.flattenToString(),
+                    label = info.label?.toString().orEmpty().ifBlank { info.applicationInfo.packageName },
+                    icon = bmp
+                )
+            }
+            .sortedBy { it.label.lowercase() }
+    }.getOrDefault(emptyList())
 }
 
 private suspend fun loadPinnedShortcutIcons(

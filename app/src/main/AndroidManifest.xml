@@ -5,6 +5,7 @@
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
 
     <application
+        android:name=".FluixApp"
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -54,6 +55,13 @@
         <activity
             android:name=".WebActivity"
             android:exported="false"
+            android:theme="@style/Theme.Fluix" />
+
+        <!-- Fallback crash viewer -->
+        <activity
+            android:name=".CrashActivity"
+            android:exported="false"
+            android:process=":crash"
             android:theme="@style/Theme.Fluix" />
 
         <!-- Accessibility service for Lock & Notifications gestures -->
