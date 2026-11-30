@@ -1,0 +1,2 @@
+-keep class com.fluix.launcher.** { *; }
+-dontwarn android.window.**

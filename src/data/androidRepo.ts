@@ -123,7 +123,7 @@ Minimalist Android launcher built with Kotlin & Jetpack Compose.
 
 on:
   push:
-    branches: [main]
+    branches: [main, master]
   workflow_dispatch:
 
 permissions:

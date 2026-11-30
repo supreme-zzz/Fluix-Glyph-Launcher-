@@ -6,3 +6,11 @@ coverage/
 *.log
 .env*
 !.env.example
+*.apk
+*.aab
+*.jks
+*.keystore
+.gradle/
+.idea/
+local.properties
+app/build/
