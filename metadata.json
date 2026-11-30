@@ -1,0 +1,6 @@
+{
+  "name": "Fluix Launcher Studio",
+  "description": "Interactive simulator, Android Kotlin/Compose source workspace, and GitHub release workbench for Fluix minimalist Android launcher.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

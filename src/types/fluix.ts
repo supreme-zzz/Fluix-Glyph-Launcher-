@@ -1,0 +1,61 @@
+export type GestureAction = 'drawer' | 'notifications' | 'lock' | 'quick_settings' | 'none';
+export type AnimationStyle = 'fluid' | 'soft' | 'sharp' | 'bounce';
+export type IconShape = 'circle' | 'squircle' | 'square';
+export type TimeBucket = 'night' | 'morning' | 'afternoon' | 'evening';
+export type WallpaperId = 'alpine' | 'concrete' | 'oled';
+
+export interface FluixPrefs {
+  isDefaultLauncher: boolean;
+  accessibilityEnabled: boolean;
+  gesturesEnabled: boolean;
+  swipeUp: GestureAction;
+  swipeDown: GestureAction;
+  doubleTap: GestureAction;
+  animStyle: AnimationStyle;
+  animIntensity: number; // 0.3 to 2.0
+  lightweightMode: boolean;
+  accentHue: number; // 0 to 360
+  accentSaturation: number; // 0 to 100 (0 = white)
+  drawerAlpha: number; // 0.25 to 0.98
+  drawerBlur: number; // 0 to 36 (Android 12+)
+  iconShape: IconShape;
+  privatePackages: string[];
+  pinnedShortcuts: PinnedShortcut[];
+  usageCounts: Record<TimeBucket, Record<string, number>>;
+}
+
+export interface PinnedShortcut {
+  id: string;
+  packageName: string;
+  shortcutId: string;
+  label: string;
+  iconKey: string;
+  customTint?: string;
+}
+
+export interface AndroidAppItem {
+  packageName: string;
+  label: string;
+  category: string;
+  monogram: string;
+  accentHex: string;
+}
+
+export interface RepoFile {
+  path: string;
+  language: 'kotlin' | 'xml' | 'html' | 'yaml' | 'markdown' | 'properties' | 'gitignore';
+  category: 'root' | 'ci' | 'manifest_res' | 'web' | 'kotlin';
+  summary: string;
+  content: string;
+}
+
+export interface RoadmapFeature {
+  id: string;
+  title: string;
+  status: 'Planned' | 'Spec Ready';
+  offByDefault: boolean;
+  androidApiNote: string;
+  summary: string;
+  targetFiles: string[];
+  implementationNotes: string[];
+}
