@@ -187,6 +187,15 @@ jobs:
             cp app/build/outputs/apk/debug/app-debug.apk dist/Fluix.apk
           fi
 
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Fluix-APK
+          path: |
+            dist/Fluix.apk
+            dist/fluix-web-bundle.zip
+            dist/version.json
+
       - name: Update rolling latest release
         env:
           GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
