@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Check, Copy, Download, Terminal } from 'lucide-react';
+import { ANDROID_REPO_FILES } from '../data/androidRepo';
 
 interface PipelineViewProps {
   onDownloadZip: () => void;
@@ -12,6 +13,9 @@ export const PipelineView: React.FC<PipelineViewProps> = ({
 }) => {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [repoSlug, setRepoSlug] = useState('username/fluix-launcher');
+
+  const releaseYml =
+    ANDROID_REPO_FILES.find((f) => f.path === '.github/workflows/release.yml')?.content || '';
 
   const copyText = (id: string, text: string) => {
     navigator.clipboard?.writeText(text);
@@ -53,6 +57,43 @@ export const PipelineView: React.FC<PipelineViewProps> = ({
           <Download className="w-4 h-4" />
           {downloading ? 'Packaging ZIP...' : 'Download Repo with .github/'}
         </button>
+      </div>
+
+      {/* Missing Workflow & APK Download Fix */}
+      <div className="bg-white border border-neutral-200 rounded-2xl p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h3 className="text-base font-display font-semibold text-neutral-950">
+              No workflow showing in GitHub Actions?
+            </h3>
+            <p className="text-xs text-neutral-500 mt-0.5">
+              OS file pickers often hide <code className="font-mono text-neutral-800">.github</code> when dragging files into GitHub.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => copyText('yml', releaseYml)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-neutral-950 text-white text-xs font-medium hover:bg-neutral-800 transition-colors whitespace-nowrap shrink-0"
+          >
+            {copiedId === 'yml' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+            {copiedId === 'yml' ? 'Copied release.yml' : 'Copy release.yml'}
+          </button>
+        </div>
+
+        <ol className="text-xs text-neutral-600 space-y-1.5 list-decimal pl-5">
+          <li>
+            In your GitHub repo on branch <code className="font-mono text-neutral-900">main</code>, click <strong className="text-neutral-900">Add file → Create new file</strong>.
+          </li>
+          <li>
+            Type <code className="font-mono text-neutral-900">.github/workflows/release.yml</code> as the path (GitHub creates the hidden folders automatically) and paste the copied workflow.
+          </li>
+          <li>
+            Commit to <code className="font-mono text-neutral-900">main</code>. Open the <strong className="text-neutral-900">Actions</strong> tab and wait for <strong className="text-neutral-900">Build &amp; Release</strong> to turn green.
+          </li>
+          <li>
+            Download <code className="font-mono text-neutral-900">Fluix.apk</code> from your repo&apos;s <strong className="text-neutral-900">Releases → latest</strong> page.
+          </li>
+        </ol>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

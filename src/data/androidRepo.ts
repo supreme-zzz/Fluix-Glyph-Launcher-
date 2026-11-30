@@ -147,16 +147,13 @@ jobs:
       - name: Prepare web OTA bundle & version.json
         run: |
           mkdir -p dist
-          (cd app/src/main/assets/web && zip -r ../../../../dist/fluix-web-bundle.zip .)
+          (cd app/src/main/assets/web && zip -r ../../../../../dist/fluix-web-bundle.zip .)
           BUILT_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-          cat <<EOF > dist/version.json
-          {
-            "sha": "\${{ github.sha }}",
-            "build": "\${{ github.run_number }}",
-            "repo": "\${{ github.repository }}",
-            "built_at": "\${BUILT_AT}"
-          }
-          EOF
+          printf '{\n  "sha": "%s",\n  "build": "%s",\n  "repo": "%s",\n  "built_at": "%s"\n}\n' \\
+            "\${{ github.sha }}" \\
+            "\${{ github.run_number }}" \\
+            "\${{ github.repository }}" \\
+            "\${BUILT_AT}" > dist/version.json
 
       - name: Decode keystore if configured
         id: sign
@@ -304,6 +301,15 @@ dependencies {
 
     implementation("androidx.biometric:biometric:1.1.0")
 }
+`,
+  },
+  {
+    path: 'app/proguard-rules.pro',
+    language: 'properties',
+    category: 'root',
+    summary: 'R8 keep rules for release builds',
+    content: `-keep class com.fluix.launcher.** { *; }
+-dontwarn android.window.**
 `,
   },
   {
