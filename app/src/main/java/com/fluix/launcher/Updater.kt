@@ -3,6 +3,13 @@ package com.fluix.launcher
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -131,11 +138,13 @@ fun UpdateSection(prefs: Prefs, accent: Color) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var state by remember { mutableStateOf<UpdateState>(UpdateState.Idle) }
+    var manualCheck by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         delay(2000)
         state = UpdateState.Checking
-        state = Updater.check(context, prefs)
+        val res = Updater.check(context, prefs)
+        state = if (res is UpdateState.Error && !manualCheck) UpdateState.Idle else res
     }
 
     Surface(
@@ -153,20 +162,29 @@ fun UpdateSection(prefs: Prefs, accent: Color) {
             )
             Spacer(Modifier.height(12.dp))
 
-            when (val s = state) {
-                UpdateState.Idle, UpdateState.Checking ->
-                    Text("Checking GitHub releases...", color = Color(0xFFD4D4DC), fontSize = 13.sp)
-                UpdateState.UpToDate ->
-                    Text("Up to date", color = accent, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                is UpdateState.Available ->
-                    Text("New build #${s.build} available (${s.remoteSha.take(7)})", color = accent, fontSize = 13.sp)
-                is UpdateState.Error ->
-                    Text(s.message, color = Color(0xFFEF4444), fontSize = 13.sp)
+            AnimatedContent(
+                targetState = state,
+                transitionSpec = { fadeIn(fluixTween(prefs)) togetherWith fadeOut(fluixTween(prefs, 160)) },
+                label = "update_state"
+            ) { s ->
+                when (s) {
+                    UpdateState.Idle ->
+                        Text("Tap Check for updates to query GitHub releases.", color = Color(0xFF9A9AA6), fontSize = 13.sp)
+                    UpdateState.Checking ->
+                        Text("Checking GitHub releases...", color = Color(0xFFD4D4DC), fontSize = 13.sp)
+                    UpdateState.UpToDate ->
+                        Text("Up to date", color = accent, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    is UpdateState.Available ->
+                        Text("New build #${s.build} available (${s.remoteSha.take(7)})", color = accent, fontSize = 13.sp)
+                    is UpdateState.Error ->
+                        Text(s.message, color = Color(0xFFEF4444), fontSize = 13.sp)
+                }
             }
 
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = {
+                    manualCheck = true
                     scope.launch {
                         state = UpdateState.Checking
                         state = Updater.check(context, prefs)
@@ -183,16 +201,24 @@ fun UpdateSection(prefs: Prefs, accent: Color) {
             }
 
             val avail = state as? UpdateState.Available
-            if (avail != null) {
-                Spacer(Modifier.height(8.dp))
-                Button(
-                    onClick = {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(avail.apkUrl)))
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.Black),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Download new APK", fontWeight = FontWeight.SemiBold)
+            AnimatedVisibility(
+                visible = avail != null,
+                enter = fadeIn(fluixTween(prefs)) + expandVertically(fluixTween(prefs)),
+                exit = fadeOut(fluixTween(prefs, 160)) + shrinkVertically(fluixTween(prefs, 160))
+            ) {
+                if (avail != null) {
+                    Column {
+                        Spacer(Modifier.height(8.dp))
+                        Button(
+                            onClick = {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(avail.apkUrl)))
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.Black),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Download new APK", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
                 }
             }
         }

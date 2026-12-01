@@ -7,19 +7,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
 
-enum class GestureAction(val key: String, val label: String) {
-    DRAWER("drawer", "Drawer"),
-    NOTIFICATIONS("notifications", "Notifications"),
-    LOCK("lock", "Lock"),
-    QUICK_SETTINGS("quick_settings", "Quick settings"),
-    NONE("none", "None");
-
-    companion object {
-        fun fromKey(key: String?): GestureAction =
-            entries.firstOrNull { it.key == key } ?: NONE
-    }
-}
-
 enum class AnimStyle(val key: String, val label: String) {
     FLUID("fluid", "Fluid"),
     SOFT("soft", "Soft"),
@@ -87,21 +74,9 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("first_launch_done", false)
         set(v) = sp.edit().putBoolean("first_launch_done", v).apply()
 
-    var gesturesEnabled: Boolean
-        get() = sp.getBoolean("gestures_enabled", true)
-        set(v) = sp.edit().putBoolean("gestures_enabled", v).apply()
-
-    var swipeUp: GestureAction
-        get() = GestureAction.fromKey(sp.getString("swipe_up", GestureAction.DRAWER.key))
-        set(v) = sp.edit().putString("swipe_up", v.key).apply()
-
-    var swipeDown: GestureAction
-        get() = GestureAction.fromKey(sp.getString("swipe_down", GestureAction.NOTIFICATIONS.key))
-        set(v) = sp.edit().putString("swipe_down", v.key).apply()
-
-    var doubleTap: GestureAction
-        get() = GestureAction.fromKey(sp.getString("double_tap", GestureAction.LOCK.key))
-        set(v) = sp.edit().putString("double_tap", v.key).apply()
+    var shortcutPinningEnabled: Boolean
+        get() = sp.getBoolean("shortcut_pinning_enabled", true)
+        set(v) = sp.edit().putBoolean("shortcut_pinning_enabled", v).apply()
 
     var animStyle: AnimStyle
         get() = AnimStyle.fromKey(sp.getString("anim_style", AnimStyle.FLUID.key))
@@ -153,6 +128,10 @@ class Prefs(context: Context) {
             next.remove(packageName)
         }
         sp.edit().putStringSet("private_packages", next).apply()
+    }
+
+    fun clearPrivate() {
+        sp.edit().putStringSet("private_packages", emptySet()).apply()
     }
 
     fun pinnedShortcuts(): List<PinnedEntry> {
@@ -223,10 +202,7 @@ class Prefs(context: Context) {
 
     fun exportJson(): String {
         val obj = JSONObject()
-        obj.put("gesturesEnabled", gesturesEnabled)
-        obj.put("swipeUp", swipeUp.key)
-        obj.put("swipeDown", swipeDown.key)
-        obj.put("doubleTap", doubleTap.key)
+        obj.put("shortcutPinningEnabled", shortcutPinningEnabled)
         obj.put("animStyle", animStyle.key)
         obj.put("animIntensity", animIntensity.toDouble())
         obj.put("lightweightMode", lightweightMode)
@@ -242,10 +218,9 @@ class Prefs(context: Context) {
 
     fun importJson(raw: String): Boolean = runCatching {
         val obj = JSONObject(raw)
-        if (obj.has("gesturesEnabled")) gesturesEnabled = obj.getBoolean("gesturesEnabled")
-        if (obj.has("swipeUp")) swipeUp = GestureAction.fromKey(obj.getString("swipeUp"))
-        if (obj.has("swipeDown")) swipeDown = GestureAction.fromKey(obj.getString("swipeDown"))
-        if (obj.has("doubleTap")) doubleTap = GestureAction.fromKey(obj.getString("doubleTap"))
+        if (obj.has("shortcutPinningEnabled")) {
+            shortcutPinningEnabled = obj.getBoolean("shortcutPinningEnabled")
+        }
         if (obj.has("animStyle")) animStyle = AnimStyle.fromKey(obj.getString("animStyle"))
         if (obj.has("animIntensity")) animIntensity = obj.getDouble("animIntensity").toFloat()
         if (obj.has("lightweightMode")) lightweightMode = obj.getBoolean("lightweightMode")

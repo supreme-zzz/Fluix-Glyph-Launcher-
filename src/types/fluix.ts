@@ -1,4 +1,3 @@
-export type GestureAction = 'drawer' | 'notifications' | 'lock' | 'quick_settings' | 'none';
 export type AnimationStyle = 'fluid' | 'soft' | 'sharp' | 'bounce';
 export type IconShape = 'circle' | 'squircle' | 'square';
 export type TimeBucket = 'night' | 'morning' | 'afternoon' | 'evening';
@@ -6,11 +5,7 @@ export type WallpaperId = 'alpine' | 'concrete' | 'oled';
 
 export interface FluixPrefs {
   isDefaultLauncher: boolean;
-  accessibilityEnabled: boolean;
-  gesturesEnabled: boolean;
-  swipeUp: GestureAction;
-  swipeDown: GestureAction;
-  doubleTap: GestureAction;
+  shortcutPinningEnabled: boolean;
   animStyle: AnimationStyle;
   animIntensity: number; // 0.3 to 2.0
   lightweightMode: boolean;

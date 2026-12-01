@@ -13,10 +13,12 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Fluix">
 
-        <!-- Settings & feature configuration app -->
+        <!-- Settings & feature Main Menu app (separate task from Home launcher) -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTop"
+            android:taskAffinity="com.fluix.launcher.settings"
             android:theme="@style/Theme.Fluix">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -24,7 +26,7 @@
             </intent-filter>
         </activity>
 
-        <!-- Minimalist Home Launcher -->
+        <!-- Minimalist Home Launcher (dedicated Home task) -->
         <activity
             android:name=".HomeActivity"
             android:clearTaskOnLaunch="true"
@@ -32,6 +34,7 @@
             android:exported="true"
             android:launchMode="singleTask"
             android:stateNotNeeded="true"
+            android:taskAffinity="com.fluix.launcher.home"
             android:theme="@style/Theme.Fluix.Home"
             android:windowSoftInputMode="adjustResize|stateAlwaysHidden">
             <intent-filter>
@@ -41,10 +44,12 @@
             </intent-filter>
         </activity>
 
-        <!-- External pin-shortcut receiver -->
+        <!-- External shortcut pinning receiver (for icon changers and app shortcuts) -->
         <activity
             android:name=".PinActivity"
+            android:excludeFromRecents="true"
             android:exported="true"
+            android:taskAffinity=""
             android:theme="@style/Theme.Fluix.Dialog">
             <intent-filter>
                 <action android:name="android.content.pm.action.CONFIRM_PIN_SHORTCUT" />
@@ -55,6 +60,7 @@
         <activity
             android:name=".WebActivity"
             android:exported="false"
+            android:taskAffinity="com.fluix.launcher.settings"
             android:theme="@style/Theme.Fluix" />
 
         <!-- Fallback crash viewer -->
@@ -63,20 +69,6 @@
             android:exported="false"
             android:process=":crash"
             android:theme="@style/Theme.Fluix" />
-
-        <!-- Accessibility service for Lock & Notifications gestures -->
-        <service
-            android:name=".FluixAccess"
-            android:exported="false"
-            android:label="@string/access_service_label"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/access_config" />
-        </service>
 
     </application>
 </manifest>

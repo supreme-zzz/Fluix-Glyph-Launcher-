@@ -1,6 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Fluix</string>
-    <string name="access_service_label">Fluix gestures</string>
-    <string name="access_service_description">Allows Fluix to lock the screen or open the notification shade when you use home screen gestures.</string>
 </resources>

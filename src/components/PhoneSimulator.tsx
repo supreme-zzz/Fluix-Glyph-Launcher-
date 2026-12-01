@@ -1,23 +1,43 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   Bluetooth,
+  Calculator,
+  Camera,
   Check,
   ChevronRight,
+  ChevronUp,
+  Clock,
+  Compass,
   Copy,
   Download,
   ExternalLink,
+  FileText,
   Fingerprint,
+  Folder,
+  GitBranch,
   Globe,
+  Home,
+  Image as ImageIcon,
   Lock,
+  Mail,
+  MapPin,
+  MessageSquare,
   MoreHorizontal,
+  Music,
+  Phone,
+  Pin,
   RefreshCw,
   Search,
+  Settings,
   Shield,
   Sliders,
-  Smartphone,
   Sun,
+  Terminal as TerminalIcon,
   Unlock,
+  Users,
   Volume2,
+  Wallet,
   Wifi,
   X,
 } from 'lucide-react';
@@ -25,7 +45,6 @@ import {
   AndroidAppItem,
   AnimationStyle,
   FluixPrefs,
-  GestureAction,
   IconShape,
   PinnedShortcut,
   TimeBucket,
@@ -45,6 +64,77 @@ interface PhoneSimulatorProps {
 }
 
 type DeviceScreen = 'home' | 'settings_welcome' | 'settings_loading' | 'settings' | 'web_activity';
+type SettingsRoute = 'menu' | 'launcher' | 'pinning' | 'look' | 'private' | 'backup';
+
+function renderAppGlyph(packageName: string, monogram: string) {
+  const cls = 'w-4 h-4 text-white';
+  switch (packageName) {
+    case 'com.android.calculator2':
+      return <Calculator className={cls} />;
+    case 'com.android.camera2':
+      return <Camera className={cls} />;
+    case 'com.google.android.deskclock':
+      return <Clock className={cls} />;
+    case 'com.android.contacts':
+      return <Users className={cls} />;
+    case 'com.android.documentsui':
+      return <Folder className={cls} />;
+    case 'com.google.android.apps.photos':
+      return <ImageIcon className={cls} />;
+    case 'com.github.android':
+      return <GitBranch className={cls} />;
+    case 'com.google.android.gm':
+      return <Mail className={cls} />;
+    case 'com.google.android.apps.maps':
+      return <MapPin className={cls} />;
+    case 'com.google.android.apps.messaging':
+      return <MessageSquare className={cls} />;
+    case 'org.mozilla.firefox':
+      return <Compass className={cls} />;
+    case 'md.obsidian':
+      return <FileText className={cls} />;
+    case 'com.android.dialer':
+      return <Phone className={cls} />;
+    case 'com.android.settings':
+      return <Settings className={cls} />;
+    case 'org.thoughtcrime.securesms':
+      return <Shield className={cls} />;
+    case 'com.spotify.music':
+      return <Music className={cls} />;
+    case 'com.termux':
+      return <TerminalIcon className={cls} />;
+    case 'com.authenticator.vault':
+      return <KeyBadge />;
+    case 'com.bank.mobile':
+      return <Wallet className={cls} />;
+    default:
+      return <span className="text-[11px] font-semibold text-white">{monogram}</span>;
+  }
+}
+
+const KeyBadge: React.FC = () => <Lock className="w-4 h-4 text-white" />;
+
+const AppIconTile: React.FC<{
+  app: AndroidAppItem;
+  shapeClass: string;
+  sizeClass?: string;
+}> = ({ app, shapeClass, sizeClass = 'w-9 h-9' }) => {
+  if (app.packageName === 'com.fluix.launcher') {
+    return (
+      <div className={`${sizeClass} ${shapeClass} bg-white flex items-center justify-center shadow-sm shrink-0`}>
+        <FourPointStar className="w-4 h-4" color="#000" />
+      </div>
+    );
+  }
+  return (
+    <div
+      className={`${sizeClass} ${shapeClass} flex items-center justify-center shadow-sm shrink-0`}
+      style={{ backgroundColor: app.accentHex }}
+    >
+      {renderAppGlyph(app.packageName, app.monogram)}
+    </div>
+  );
+};
 
 export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
   prefs,
@@ -56,6 +146,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
   setTimeBucket,
 }) => {
   const [screen, setScreen] = useState<DeviceScreen>('home');
+  const [settingsRoute, setSettingsRoute] = useState<SettingsRoute>('menu');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [quickSettingsOpen, setQuickSettingsOpen] = useState(false);
@@ -64,8 +155,6 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
   const [biometricOpen, setBiometricOpen] = useState(false);
   const [pinInput, setPinInput] = useState('');
   const [pinError, setPinError] = useState('');
-  const [lockedOverlay, setLockedOverlay] = useState(false);
-  const [notifShadeOpen, setNotifShadeOpen] = useState(false);
   const [launchToast, setLaunchToast] = useState<string | null>(null);
   const [pendingPinRequest, setPendingPinRequest] = useState<PinnedShortcut | null>(null);
   const [backupRestoreOpen, setBackupRestoreOpen] = useState(false);
@@ -73,16 +162,13 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
   const [updateStatus, setUpdateStatus] = useState<'idle' | 'checking' | 'uptodate' | 'available'>('idle');
   const [contextApp, setContextApp] = useState<AndroidAppItem | null>(null);
 
-  // Gesture drag tracking
   const dragStartY = useRef<number | null>(null);
-  const lastTapRef = useRef<number>(0);
 
   const accentHex = useMemo(
     () => hslToHex(prefs.accentHue, prefs.accentSaturation, 60),
     [prefs.accentHue, prefs.accentSaturation]
   );
 
-  // Calculate CSS transition duration & easing from Look & Motion prefs
   const motionSpec = useMemo(() => {
     if (prefs.lightweightMode || prefs.animStyle === 'sharp') {
       return { durationMs: 130, easing: 'cubic-bezier(0.2, 0, 0, 1)' };
@@ -99,7 +185,6 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
     return { durationMs, easing };
   }, [prefs.animIntensity, prefs.animStyle, prefs.lightweightMode]);
 
-  // Relock private apps whenever drawer closes
   useEffect(() => {
     if (!drawerOpen) {
       setPrivateUnlocked(false);
@@ -107,14 +192,12 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
     }
   }, [drawerOpen]);
 
-  // Auto-advance settings loading screen
   useEffect(() => {
     if (screen !== 'settings_loading') return;
     const t = setTimeout(() => setScreen('settings'), 900);
     return () => clearTimeout(t);
   }, [screen]);
 
-  // Toast timeout
   useEffect(() => {
     if (!launchToast) return;
     const t = setTimeout(() => setLaunchToast(null), 2200);
@@ -163,32 +246,11 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
       .slice(0, 4);
   }, [apps, prefs.privatePackages, prefs.usageCounts, timeBucket]);
 
-  const runGesture = (action: GestureAction) => {
-    if (!prefs.gesturesEnabled) return;
-    if (action === 'drawer') {
-      setDrawerOpen(true);
-    } else if (action === 'notifications') {
-      if (!prefs.accessibilityEnabled) {
-        setLaunchToast('Enable "Fluix gestures" accessibility service in settings');
-        return;
-      }
-      setNotifShadeOpen(true);
-    } else if (action === 'lock') {
-      if (!prefs.accessibilityEnabled) {
-        setLaunchToast('Enable "Fluix gestures" accessibility service in settings');
-        return;
-      }
-      setLockedOverlay(true);
-      setDrawerOpen(false);
-    } else if (action === 'quick_settings') {
-      setQuickSettingsOpen(true);
-    }
-  };
-
   const launchApp = (app: AndroidAppItem) => {
     if (app.packageName === 'com.fluix.launcher') {
       setDrawerOpen(false);
       setQuery('');
+      setSettingsRoute('menu');
       setScreen('settings');
       return;
     }
@@ -221,16 +283,20 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
 
   const simulateExternalPinRequest = (app: AndroidAppItem) => {
     if (!prefs.isDefaultLauncher) {
-      setLaunchToast('Fluix must be default Home app for PinActivity');
+      setLaunchToast('Set Fluix as default Home first');
+      return;
+    }
+    if (!prefs.shortcutPinningEnabled) {
+      setLaunchToast('Enable Shortcut Pinning in Fluix Main Menu');
       return;
     }
     setPendingPinRequest({
       id: `${app.packageName}\u0001custom_${Date.now()}`,
       packageName: app.packageName,
-      shortcutId: `icon_override_${app.label.toLowerCase()}`,
+      shortcutId: `custom_${app.label.toLowerCase().replace(/\s+/g, '_')}`,
       label: app.label,
       iconKey: app.monogram,
-      customTint: accentHex,
+      customTint: app.accentHex,
     });
   };
 
@@ -261,30 +327,13 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
     const dy = e.clientY - dragStartY.current;
     dragStartY.current = null;
 
-    if (dy < -48) {
-      if (!drawerOpen) runGesture(prefs.swipeUp);
+    if (dy < -48 && !drawerOpen) {
+      setDrawerOpen(true);
       return;
     }
-    if (dy > 48) {
-      if (drawerOpen) {
-        setDrawerOpen(false);
-        setQuery('');
-      } else {
-        runGesture(prefs.swipeDown);
-      }
-      return;
-    }
-
-    // Check double tap on empty home area
-    const target = e.target as HTMLElement;
-    if (target.dataset.homeCanvas === 'true' && !drawerOpen) {
-      const now = Date.now();
-      if (now - lastTapRef.current < 320) {
-        runGesture(prefs.doubleTap);
-        lastTapRef.current = 0;
-      } else {
-        lastTapRef.current = now;
-      }
+    if (dy > 48 && drawerOpen) {
+      setDrawerOpen(false);
+      setQuery('');
     }
   };
 
@@ -306,12 +355,9 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
     <div className="flex flex-col lg:flex-row gap-6 items-start">
       {/* Left/Center: Interactive Android Phone Canvas */}
       <div className="w-full lg:w-auto flex flex-col items-center shrink-0">
-        {/* Android Device Frame */}
         <div className="relative w-[340px] h-[690px] rounded-[42px] bg-neutral-950 p-[10px] border border-neutral-800 shadow-2xl select-none">
-          {/* Speaker / Camera Cutout */}
           <div className="absolute top-[18px] left-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-black border border-neutral-800 z-40" />
 
-          {/* Screen Viewport */}
           <div className="relative w-full h-full rounded-[32px] overflow-hidden bg-black text-white flex flex-col">
             {/* Status Bar */}
             <div className="relative z-30 flex items-center justify-between px-6 pt-3 pb-1.5 text-[11px] font-medium text-white/90 tabular-nums pointer-events-none">
@@ -325,12 +371,10 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
             {/* SCREEN: HOME LAUNCHER (HomeActivity.kt) */}
             {screen === 'home' && (
               <div
-                data-home-canvas="true"
                 onPointerDown={handleCanvasPointerDown}
                 onPointerUp={handleCanvasPointerUp}
                 className={`relative flex-1 flex flex-col overflow-hidden ${wp.bgClass}`}
               >
-                {/* Untouched Wallpaper Layer */}
                 {wp.src && (
                   <img
                     src={wp.src}
@@ -341,7 +385,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                   />
                 )}
 
-                {/* Android 12+ Window Background Blur + Drawer Backdrop driven by one progress */}
+                {/* Animated Drawer Backdrop + Window Blur */}
                 <div
                   className="absolute inset-0 pointer-events-none"
                   style={{
@@ -353,9 +397,15 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                   }}
                 />
 
-                {/* Top Search Bar (Home screen's sole primary anchor) */}
+                {/* Top Search Bar */}
                 <div className="relative z-20 px-4 pt-3">
-                  <div className="flex items-center gap-2.5 px-3.5 py-2 rounded-2xl bg-black/65 border border-white/15 backdrop-blur-md">
+                  <div
+                    className="flex items-center gap-2.5 px-3.5 py-2 rounded-2xl bg-black/68 backdrop-blur-md"
+                    style={{
+                      border: `1px solid ${drawerOpen ? `${accentHex}88` : 'rgba(255,255,255,0.16)'}`,
+                      transition: `border-color ${motionSpec.durationMs}ms ${motionSpec.easing}, transform ${motionSpec.durationMs}ms ${motionSpec.easing}`,
+                    }}
+                  >
                     <Search className="w-4 h-4 shrink-0" style={{ color: accentHex }} />
                     <input
                       type="text"
@@ -388,7 +438,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                       <button
                         type="button"
                         onClick={() => setQuery('')}
-                        className="p-1 text-neutral-400 hover:text-white"
+                        className="p-1 text-neutral-400 hover:text-white transition-transform active:scale-90"
                         aria-label="Clear search"
                       >
                         <X className="w-3.5 h-3.5" />
@@ -404,124 +454,135 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                     </button>
                   </div>
 
-                  {/* Quick Settings Popover (Wi-Fi, Bluetooth, Display, Sound, Fluix settings) */}
-                  {quickSettingsOpen && (
-                    <div className="absolute right-4 top-16 w-52 rounded-2xl bg-neutral-900/95 border border-white/15 shadow-2xl p-1.5 z-30 backdrop-blur-xl">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setQuickToggles((t) => ({ ...t, wifi: !t.wifi }))
-                        }
-                        className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs hover:bg-white/10 transition-colors"
-                      >
-                        <span className="flex items-center gap-2.5">
-                          <Wifi className="w-3.5 h-3.5" style={{ color: quickToggles.wifi ? accentHex : '#71717A' }} />
-                          Wi-Fi
-                        </span>
-                        <span className="text-[11px] text-neutral-400">{quickToggles.wifi ? 'On' : 'Off'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setQuickToggles((t) => ({ ...t, bluetooth: !t.bluetooth }))
-                        }
-                        className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs hover:bg-white/10 transition-colors"
-                      >
-                        <span className="flex items-center gap-2.5">
-                          <Bluetooth className="w-3.5 h-3.5" style={{ color: quickToggles.bluetooth ? accentHex : '#71717A' }} />
-                          Bluetooth
-                        </span>
-                        <span className="text-[11px] text-neutral-400">{quickToggles.bluetooth ? 'On' : 'Off'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setQuickSettingsOpen(false);
-                          setLaunchToast('Opened Android Display settings');
-                        }}
-                        className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs hover:bg-white/10 transition-colors"
-                      >
-                        <span className="flex items-center gap-2.5">
-                          <Sun className="w-3.5 h-3.5 text-neutral-300" />
-                          Display
-                        </span>
-                        <ChevronRight className="w-3.5 h-3.5 text-neutral-500" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setQuickSettingsOpen(false);
-                          setLaunchToast('Opened Android Sound settings');
-                        }}
-                        className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs hover:bg-white/10 transition-colors"
-                      >
-                        <span className="flex items-center gap-2.5">
-                          <Volume2 className="w-3.5 h-3.5 text-neutral-300" />
-                          Sound
-                        </span>
-                        <ChevronRight className="w-3.5 h-3.5 text-neutral-500" />
-                      </button>
-                      <div className="my-1 border-t border-white/10" />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setQuickSettingsOpen(false);
-                          setDrawerOpen(false);
-                          setScreen('settings');
-                        }}
-                        className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-medium hover:bg-white/10 transition-colors"
-                        style={{ color: accentHex }}
-                      >
-                        <span className="flex items-center gap-2.5">
-                          <Sliders className="w-3.5 h-3.5" />
-                          Fluix settings
-                        </span>
-                        <ChevronRight className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  )}
+                  {/* Animated Quick Settings Popover */}
+                  <div
+                    className="absolute right-4 top-16 w-52 rounded-2xl bg-neutral-900/95 border border-white/15 shadow-2xl p-1.5 z-30 backdrop-blur-xl origin-top-right"
+                    style={{
+                      opacity: quickSettingsOpen ? 1 : 0,
+                      transform: quickSettingsOpen ? 'scale(1) translateY(0)' : 'scale(0.92) translateY(-6px)',
+                      pointerEvents: quickSettingsOpen ? 'auto' : 'none',
+                      transition: `opacity ${motionSpec.durationMs}ms ${motionSpec.easing}, transform ${motionSpec.durationMs}ms ${motionSpec.easing}`,
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setQuickToggles((t) => ({ ...t, wifi: !t.wifi }))}
+                      className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs hover:bg-white/10 transition-colors"
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <Wifi className="w-3.5 h-3.5" style={{ color: quickToggles.wifi ? accentHex : '#71717A' }} />
+                        Wi-Fi
+                      </span>
+                      <span className="text-[11px] text-neutral-400">{quickToggles.wifi ? 'On' : 'Off'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setQuickToggles((t) => ({ ...t, bluetooth: !t.bluetooth }))}
+                      className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs hover:bg-white/10 transition-colors"
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <Bluetooth className="w-3.5 h-3.5" style={{ color: quickToggles.bluetooth ? accentHex : '#71717A' }} />
+                        Bluetooth
+                      </span>
+                      <span className="text-[11px] text-neutral-400">{quickToggles.bluetooth ? 'On' : 'Off'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuickSettingsOpen(false);
+                        setLaunchToast('Opened Android Display settings');
+                      }}
+                      className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs hover:bg-white/10 transition-colors"
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <Sun className="w-3.5 h-3.5 text-neutral-300" />
+                        Display
+                      </span>
+                      <ChevronRight className="w-3.5 h-3.5 text-neutral-500" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuickSettingsOpen(false);
+                        setLaunchToast('Opened Android Sound settings');
+                      }}
+                      className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs hover:bg-white/10 transition-colors"
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <Volume2 className="w-3.5 h-3.5 text-neutral-300" />
+                        Sound
+                      </span>
+                      <ChevronRight className="w-3.5 h-3.5 text-neutral-500" />
+                    </button>
+                    <div className="my-1 border-t border-white/10" />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuickSettingsOpen(false);
+                        setDrawerOpen(false);
+                        setSettingsRoute('menu');
+                        setScreen('settings');
+                      }}
+                      className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-medium hover:bg-white/10 transition-colors"
+                      style={{ color: accentHex }}
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <Sliders className="w-3.5 h-3.5" />
+                        Fluix settings
+                      </span>
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
 
-                {/* Empty Minimal Home Canvas + Optional Floating Pinned Shortcuts */}
+                {/* Empty Minimal Home Canvas + Full-Color Pinned Shortcuts + Apps Cue */}
                 {!drawerOpen && (
-                  <div
-                    data-home-canvas="true"
-                    className="relative z-10 flex-1 flex flex-col justify-end items-center pb-7 px-4"
-                  >
+                  <div className="relative z-10 flex-1 flex flex-col justify-end items-center pb-5 px-4 gap-3.5">
                     {prefs.pinnedShortcuts.length > 0 && (
                       <div className="flex items-center gap-3.5">
-                        {prefs.pinnedShortcuts.map((pin) => (
-                          <button
-                            key={pin.id}
-                            type="button"
-                            onClick={() => setLaunchToast(`Opened pinned shortcut: ${pin.label}`)}
-                            onContextMenu={(e) => {
-                              e.preventDefault();
-                              removePin(pin.id);
-                            }}
-                            title="Right-click to unpin (simulates long-press)"
-                            className={`w-11 h-11 ${shapeClass} bg-black/65 border border-white/20 backdrop-blur-md flex items-center justify-center text-xs font-semibold hover:scale-105 transition-transform`}
-                            style={{ color: pin.customTint || accentHex }}
-                          >
-                            {pin.iconKey}
-                          </button>
-                        ))}
+                        {prefs.pinnedShortcuts.map((pin) => {
+                          const linkedApp = apps.find((a) => a.packageName === pin.packageName);
+                          return (
+                            <button
+                              key={pin.id}
+                              type="button"
+                              onClick={() => setLaunchToast(`Opened pinned shortcut: ${pin.label}`)}
+                              onContextMenu={(e) => {
+                                e.preventDefault();
+                                removePin(pin.id);
+                              }}
+                              title="Right-click to unpin (simulates long-press)"
+                              className={`w-12 h-12 ${shapeClass} flex items-center justify-center shadow-lg hover:scale-105 active:scale-90 transition-transform`}
+                              style={{ backgroundColor: pin.customTint || linkedApp?.accentHex || '#3B82F6' }}
+                            >
+                              {renderAppGlyph(pin.packageName, pin.iconKey)}
+                            </button>
+                          );
+                        })}
                       </div>
                     )}
+
+                    <button
+                      type="button"
+                      onClick={() => setDrawerOpen(true)}
+                      className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full bg-black/45 border border-white/15 text-xs text-white/90 hover:bg-black/65 active:scale-95 transition-all"
+                    >
+                      <ChevronUp className="w-3.5 h-3.5" style={{ color: accentHex }} />
+                      Apps
+                    </button>
                   </div>
                 )}
 
-                {/* Animated App Drawer (slide + fade driven by drawerOpen progress) */}
+                {/* Animated App Drawer (slide + fade + scale) */}
                 <div
                   className="absolute inset-x-0 top-[76px] bottom-0 z-10 flex flex-col px-4 pb-5 overflow-y-auto no-scrollbar"
                   style={{
                     opacity: drawerOpen ? 1 : 0,
-                    transform: drawerOpen ? 'translateY(0px)' : 'translateY(38px)',
+                    transform: drawerOpen ? 'translateY(0px) scale(1)' : 'translateY(42px) scale(0.96)',
                     pointerEvents: drawerOpen ? 'auto' : 'none',
                     transition: `opacity ${motionSpec.durationMs}ms ${motionSpec.easing}, transform ${motionSpec.durationMs}ms ${motionSpec.easing}`,
                   }}
                 >
-                  {/* Smart Suggestions Row (4 apps for active time bucket) */}
                   {!query.trim() && (
                     <div className="mb-4">
                       <div className="flex items-center justify-between mb-2 px-1">
@@ -539,18 +600,9 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                               e.preventDefault();
                               setContextApp(app);
                             }}
-                            className="flex flex-col items-center gap-1.5 py-2 rounded-xl hover:bg-white/10 transition-colors"
+                            className="flex flex-col items-center gap-1.5 py-2 rounded-xl hover:bg-white/10 active:scale-95 transition-all"
                           >
-                            <div
-                              className={`w-10 h-10 ${shapeClass} flex items-center justify-center text-xs font-semibold border border-white/15`}
-                              style={{ backgroundColor: app.accentHex }}
-                            >
-                              {app.packageName === 'com.fluix.launcher' ? (
-                                <FluixAppIcon size="sm" />
-                              ) : (
-                                app.monogram
-                              )}
-                            </div>
+                            <AppIconTile app={app} shapeClass={shapeClass} sizeClass="w-11 h-11" />
                             <span className="text-[11px] text-white/90 truncate max-w-[64px]">
                               {app.label}
                             </span>
@@ -571,7 +623,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                           setBiometricOpen(true);
                         }
                       }}
-                      className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-white/[0.07] border border-white/10 hover:bg-white/[0.11] transition-colors"
+                      className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-white/[0.07] border border-white/10 hover:bg-white/[0.11] active:scale-[0.99] transition-all"
                     >
                       <span className="flex items-center gap-2 text-xs font-medium text-white">
                         {privateUnlocked ? (
@@ -609,12 +661,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                                 onClick={() => launchApp(app)}
                                 className="flex-1 flex items-center gap-3 text-left"
                               >
-                                <div
-                                  className={`w-8 h-8 ${shapeClass} flex items-center justify-center text-[11px] font-semibold border border-white/15`}
-                                  style={{ backgroundColor: app.accentHex }}
-                                >
-                                  {app.monogram}
-                                </div>
+                                <AppIconTile app={app} shapeClass={shapeClass} sizeClass="w-9 h-9" />
                                 <span className="text-sm text-white">{app.label}</span>
                               </button>
                               <button
@@ -632,7 +679,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                     )}
                   </div>
 
-                  {/* All Non-Private Apps A-Z */}
+                  {/* All Non-Private Apps A-Z (Full Color) */}
                   <div className="space-y-0.5">
                     {filteredPublicApps.map((app) => (
                       <div
@@ -646,20 +693,9 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                         <button
                           type="button"
                           onClick={() => launchApp(app)}
-                          className="flex-1 flex items-center gap-3 text-left"
+                          className="flex-1 flex items-center gap-3 text-left active:scale-[0.98] transition-transform"
                         >
-                          {app.packageName === 'com.fluix.launcher' ? (
-                            <div className={`w-8 h-8 ${shapeClass} bg-white flex items-center justify-center`}>
-                              <FourPointStar className="w-4 h-4" color="#000" />
-                            </div>
-                          ) : (
-                            <div
-                              className={`w-8 h-8 ${shapeClass} flex items-center justify-center text-[11px] font-semibold border border-white/15`}
-                              style={{ backgroundColor: app.accentHex }}
-                            >
-                              {app.monogram}
-                            </div>
-                          )}
+                          <AppIconTile app={app} shapeClass={shapeClass} sizeClass="w-9 h-9" />
                           <span className="text-sm text-white">{app.label}</span>
                         </button>
                         <button
@@ -722,7 +758,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                         className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-xs text-white hover:bg-white/10 text-left"
                       >
                         <ExternalLink className="w-3.5 h-3.5" style={{ color: accentHex }} />
-                        Simulate PinActivity shortcut
+                        Pin shortcut via PinActivity
                       </button>
                     </div>
                   </div>
@@ -785,42 +821,6 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                   </div>
                 )}
 
-                {/* Simulated Notification Shade (Accessibility GLOBAL_ACTION_NOTIFICATIONS) */}
-                {notifShadeOpen && (
-                  <div
-                    onClick={() => setNotifShadeOpen(false)}
-                    className="absolute inset-0 z-40 bg-black/85 backdrop-blur-xl p-4 flex flex-col justify-between"
-                  >
-                    <div className="space-y-3 pt-2">
-                      <div className="flex items-center justify-between text-xs text-neutral-400">
-                        <span>Notifications</span>
-                        <span>Tap anywhere to dismiss</span>
-                      </div>
-                      <div className="rounded-2xl bg-white/10 border border-white/10 p-3.5">
-                        <p className="text-xs font-medium text-white">Fluix Accessibility Service</p>
-                        <p className="text-[11px] text-neutral-400 mt-0.5">
-                          GLOBAL_ACTION_NOTIFICATIONS triggered via swipe down.
-                        </p>
-                      </div>
-                    </div>
-                    <div className="w-10 h-1 rounded-full bg-white/30 mx-auto" />
-                  </div>
-                )}
-
-                {/* Simulated Screen Lock (Accessibility GLOBAL_ACTION_LOCK_SCREEN) */}
-                {lockedOverlay && (
-                  <div
-                    onClick={() => setLockedOverlay(false)}
-                    className="absolute inset-0 z-50 bg-black flex flex-col items-center justify-center p-6 text-center cursor-pointer"
-                  >
-                    <Lock className="w-6 h-6 mb-3" style={{ color: accentHex }} />
-                    <p className="text-2xl font-display font-bold tabular-nums">00:41</p>
-                    <p className="text-xs text-neutral-500 mt-2">
-                      Screen locked via FluixAccess · Tap to wake
-                    </p>
-                  </div>
-                )}
-
                 {/* PinActivity External Request Dialog */}
                 {pendingPinRequest && (
                   <div className="absolute inset-0 z-40 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
@@ -855,7 +855,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
               </div>
             )}
 
-            {/* SCREEN: WELCOME TO FLUIX (MainActivity.kt Stage 1) */}
+            {/* SCREEN: WELCOME TO FLUIX */}
             {screen === 'settings_welcome' && (
               <div className="flex-1 bg-black flex flex-col items-center justify-center p-6 text-center">
                 <div className="animate-pulse">
@@ -866,14 +866,14 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                 <button
                   type="button"
                   onClick={() => setScreen('settings_loading')}
-                  className="mt-8 px-5 py-2.5 rounded-xl bg-white text-black text-xs font-semibold hover:bg-neutral-200 transition-colors"
+                  className="mt-8 px-5 py-2.5 rounded-xl bg-white text-black text-xs font-semibold hover:bg-neutral-200 active:scale-95 transition-all"
                 >
                   Continue
                 </button>
               </div>
             )}
 
-            {/* SCREEN: LOADING (MainActivity.kt Stage 2) */}
+            {/* SCREEN: LOADING */}
             {screen === 'settings_loading' && (
               <div className="flex-1 bg-black flex flex-col items-center justify-center p-6">
                 <div className="w-7 h-7 rounded-full border-2 border-white/20 border-t-white animate-spin" />
@@ -881,378 +881,498 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
               </div>
             )}
 
-            {/* SCREEN: FLUIX SETTINGS APP (MainActivity.kt + Extra.kt + Updater.kt) */}
+            {/* SCREEN: FLUIX SETTINGS APP (MAIN MENU -> FEATURE SUB-SCREENS) */}
             {screen === 'settings' && (
-              <div className="flex-1 bg-black overflow-y-auto no-scrollbar p-4 space-y-3">
-                {/* Header */}
-                <div className="flex items-center justify-between pb-1">
-                  <div className="flex items-center gap-2.5">
-                    <FluixAppIcon size="sm" />
-                    <div>
-                      <h3 className="text-base font-display font-bold leading-tight">Fluix</h3>
-                      <p className="text-[11px] text-neutral-400">No app list · settings only</p>
+              <div className="flex-1 bg-black flex flex-col overflow-hidden">
+                {/* Persistent Top Bar */}
+                <div className="flex items-center justify-between px-4 py-3 border-b border-white/10 shrink-0">
+                  {settingsRoute === 'menu' ? (
+                    <div className="flex items-center gap-2.5">
+                      <FluixAppIcon size="sm" />
+                      <div>
+                        <h3 className="text-base font-display font-bold leading-tight">Fluix</h3>
+                        <p className="text-[11px] text-neutral-400">Main Menu</p>
+                      </div>
                     </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setScreen('home')}
-                    className="px-2.5 py-1.5 rounded-lg bg-white/10 text-[11px] text-white hover:bg-white/15"
-                  >
-                    Home
-                  </button>
-                </div>
-
-                {/* System Setup */}
-                <div className="rounded-2xl bg-[#141417] border border-white/10 p-3.5 space-y-2.5">
-                  <p className="text-xs font-semibold text-white">System Setup</p>
-                  <div className="grid grid-cols-2 gap-2">
+                  ) : (
                     <button
                       type="button"
-                      onClick={() =>
-                        setPrefs((p) => ({ ...p, isDefaultLauncher: !p.isDefaultLauncher }))
-                      }
-                      className="px-2.5 py-2 rounded-xl text-[11px] font-semibold text-black transition-colors"
-                      style={{ backgroundColor: prefs.isDefaultLauncher ? accentHex : '#E4E4E7' }}
+                      onClick={() => setSettingsRoute('menu')}
+                      className="flex items-center gap-2 text-xs font-semibold text-white hover:opacity-80"
                     >
-                      {prefs.isDefaultLauncher ? 'Default Home: On' : 'Set default launcher'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setPrefs((p) => ({
-                          ...p,
-                          accessibilityEnabled: !p.accessibilityEnabled,
-                        }))
-                      }
-                      className="px-2.5 py-2 rounded-xl border border-white/15 text-[11px] text-white hover:bg-white/10"
-                    >
-                      {prefs.accessibilityEnabled ? 'Gestures: Enabled' : 'Enable gesture service'}
-                    </button>
-                  </div>
-                </div>
-
-                {/* Gestures (Extra.kt) */}
-                <div className="rounded-2xl bg-[#141417] border border-white/10 p-3.5 space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-white">Gestures</span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setPrefs((p) => ({ ...p, gesturesEnabled: !p.gesturesEnabled }))
-                      }
-                      className={`px-2 py-0.5 rounded-md text-[11px] font-medium ${
-                        prefs.gesturesEnabled
-                          ? 'bg-white text-black'
-                          : 'bg-neutral-800 text-neutral-400'
-                      }`}
-                    >
-                      {prefs.gesturesEnabled ? 'Enabled' : 'Off'}
-                    </button>
-                  </div>
-
-                  {(['swipeUp', 'swipeDown', 'doubleTap'] as const).map((gKey) => (
-                    <div key={gKey} className="space-y-1">
-                      <span className="text-[11px] text-neutral-400">
-                        {gKey === 'swipeUp'
-                          ? 'Swipe up'
-                          : gKey === 'swipeDown'
-                          ? 'Swipe down'
-                          : 'Double tap'}
+                      <ArrowLeft className="w-4 h-4" />
+                      <span>
+                        {settingsRoute === 'launcher'
+                          ? 'Home & Launcher'
+                          : settingsRoute === 'pinning'
+                          ? 'Shortcut Pinning'
+                          : settingsRoute === 'look'
+                          ? 'Look & Motion'
+                          : settingsRoute === 'private'
+                          ? 'Private Apps'
+                          : 'Backup & Updates'}
                       </span>
-                      <div className="flex flex-wrap gap-1">
-                        {(['drawer', 'notifications', 'lock', 'quick_settings', 'none'] as GestureAction[]).map(
-                          (act) => {
-                            const active = prefs[gKey] === act;
-                            return (
-                              <button
-                                key={act}
-                                type="button"
-                                onClick={() => setPrefs((p) => ({ ...p, [gKey]: act }))}
-                                className="px-2 py-1 rounded-lg text-[10px] font-medium transition-colors"
-                                style={{
-                                  backgroundColor: active ? accentHex : '#1E1E24',
-                                  color: active ? '#000' : '#E4E4E7',
-                                }}
-                              >
-                                {act === 'quick_settings'
-                                  ? 'Quick'
-                                  : act.charAt(0).toUpperCase() + act.slice(1)}
-                              </button>
-                            );
+                    </button>
+                  )}
+
+                  {prefs.isDefaultLauncher && (
+                    <button
+                      type="button"
+                      onClick={() => setScreen('home')}
+                      className="px-2.5 py-1.5 rounded-lg bg-white/10 text-[11px] text-white hover:bg-white/15 active:scale-95 transition-all"
+                    >
+                      Home
+                    </button>
+                  )}
+                </div>
+
+                {/* Animated Menu / Sub-Screen Body */}
+                <div
+                  key={settingsRoute}
+                  className="flex-1 overflow-y-auto no-scrollbar p-4 space-y-2.5"
+                  style={{
+                    animation: `fadeIn ${motionSpec.durationMs}ms ${motionSpec.easing}`,
+                  }}
+                >
+                  {settingsRoute === 'menu' && (
+                    <>
+                      {[
+                        {
+                          id: 'launcher' as SettingsRoute,
+                          icon: <Home className="w-4 h-4" style={{ color: accentHex }} />,
+                          title: 'Home & Launcher',
+                          sub: prefs.isDefaultLauncher
+                            ? 'Active as default Home app'
+                            : 'Tap to set Fluix as default Home',
+                        },
+                        {
+                          id: 'pinning' as SettingsRoute,
+                          icon: <Pin className="w-4 h-4" style={{ color: accentHex }} />,
+                          title: 'Shortcut Pinning',
+                          sub: prefs.shortcutPinningEnabled
+                            ? `Enabled · ${prefs.pinnedShortcuts.length} pinned`
+                            : 'Disabled · Tap to turn on',
+                        },
+                        {
+                          id: 'look' as SettingsRoute,
+                          icon: <Sliders className="w-4 h-4" style={{ color: accentHex }} />,
+                          title: 'Look & Motion',
+                          sub: `${prefs.animStyle} animations · ${prefs.iconShape} icons`,
+                        },
+                        {
+                          id: 'private' as SettingsRoute,
+                          icon: <Lock className="w-4 h-4" style={{ color: accentHex }} />,
+                          title: 'Private Apps',
+                          sub: `${prefs.privatePackages.length} hidden · Biometric vault`,
+                        },
+                        {
+                          id: 'backup' as SettingsRoute,
+                          icon: <Download className="w-4 h-4" style={{ color: accentHex }} />,
+                          title: 'Backup & Updates',
+                          sub: 'Build #42 · Export JSON & OTA',
+                        },
+                      ].map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => setSettingsRoute(item.id)}
+                          className="w-full flex items-center gap-3 p-3.5 rounded-2xl bg-[#141417] border border-white/10 hover:bg-[#1b1b20] active:scale-[0.98] transition-all text-left"
+                        >
+                          <div className="w-9 h-9 rounded-xl bg-white/[0.06] flex items-center justify-center shrink-0">
+                            {item.icon}
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <p className="text-xs font-semibold text-white">{item.title}</p>
+                            <p className="text-[11px] text-neutral-400 truncate">{item.sub}</p>
+                          </div>
+                          <ChevronRight className="w-4 h-4 text-neutral-500 shrink-0" />
+                        </button>
+                      ))}
+                    </>
+                  )}
+
+                  {settingsRoute === 'launcher' && (
+                    <div className="rounded-2xl bg-[#141417] border border-white/10 p-4 space-y-3">
+                      <p className="text-xs font-semibold text-white">Default Home App</p>
+                      <p className="text-[11px] text-neutral-400 leading-relaxed">
+                        {prefs.isDefaultLauncher
+                          ? 'Fluix is active as your default Home app. Swipe up on the home wallpaper or type in the search bar to open your full-color app drawer.'
+                          : 'Set Fluix as your default Home app so your Home button opens the clean wallpaper canvas and enables shortcut pinning.'}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPrefs((p) => ({ ...p, isDefaultLauncher: !p.isDefaultLauncher }))
+                        }
+                        className="w-full py-2.5 rounded-xl text-xs font-semibold text-black active:scale-95 transition-transform"
+                        style={{ backgroundColor: prefs.isDefaultLauncher ? accentHex : '#E4E4E7' }}
+                      >
+                        {prefs.isDefaultLauncher ? 'Default launcher: Fluix (toggle)' : 'Set as default launcher'}
+                      </button>
+                      {prefs.isDefaultLauncher && (
+                        <button
+                          type="button"
+                          onClick={() => setScreen('home')}
+                          className="w-full py-2 rounded-xl border border-white/15 text-xs text-white hover:bg-white/10"
+                        >
+                          Go to Home screen
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {settingsRoute === 'pinning' && (
+                    <div className="rounded-2xl bg-[#141417] border border-white/10 p-4 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <p className="text-xs font-semibold text-white">Enable shortcut pinning</p>
+                          <p className="text-[11px] text-neutral-400">Accept icon-changer &amp; app shortcuts</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPrefs((p) => ({
+                              ...p,
+                              shortcutPinningEnabled: !p.shortcutPinningEnabled,
+                            }))
                           }
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors ${
+                            prefs.shortcutPinningEnabled
+                              ? 'bg-white text-black'
+                              : 'bg-neutral-800 text-neutral-400'
+                          }`}
+                        >
+                          {prefs.shortcutPinningEnabled ? 'On' : 'Off'}
+                        </button>
+                      </div>
+
+                      <div className="pt-2 border-t border-white/10 space-y-2">
+                        <p className="text-[11px] text-neutral-400">
+                          Pinned on Home ({prefs.pinnedShortcuts.length})
+                        </p>
+                        {prefs.pinnedShortcuts.length === 0 ? (
+                          <p className="text-[11px] text-neutral-500 p-2.5 rounded-xl bg-white/[0.04]">
+                            No shortcuts pinned yet. Tap "Send Pin Request" on the right or pin from an icon changer.
+                          </p>
+                        ) : (
+                          prefs.pinnedShortcuts.map((pin) => (
+                            <div
+                              key={pin.id}
+                              className="flex items-center justify-between px-3 py-2 rounded-xl bg-white/[0.05]"
+                            >
+                              <div className="min-w-0">
+                                <p className="text-xs text-white truncate">{pin.shortcutId}</p>
+                                <p className="text-[10px] text-neutral-400 truncate">{pin.packageName}</p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => removePin(pin.id)}
+                                className="p-1 text-neutral-400 hover:text-white"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ))
                         )}
                       </div>
                     </div>
-                  ))}
-                </div>
+                  )}
 
-                {/* Look & Motion */}
-                <div className="rounded-2xl bg-[#141417] border border-white/10 p-3.5 space-y-3">
-                  <p className="text-xs font-semibold text-white">Look & Motion</p>
+                  {settingsRoute === 'look' && (
+                    <div className="rounded-2xl bg-[#141417] border border-white/10 p-3.5 space-y-3">
+                      <p className="text-xs font-semibold text-white">Look &amp; Motion</p>
 
-                  <div className="flex gap-1.5">
-                    {(['fluid', 'soft', 'sharp', 'bounce'] as AnimationStyle[]).map((st) => {
-                      const active = prefs.animStyle === st;
-                      return (
-                        <button
-                          key={st}
-                          type="button"
-                          onClick={() => setPrefs((p) => ({ ...p, animStyle: st }))}
-                          className="flex-1 py-1.5 rounded-lg text-[11px] font-medium"
-                          style={{
-                            backgroundColor: active ? accentHex : '#1E1E24',
-                            color: active ? '#000' : '#E4E4E7',
-                          }}
-                        >
-                          {st.charAt(0).toUpperCase() + st.slice(1)}
-                        </button>
-                      );
-                    })}
-                  </div>
+                      <div className="flex gap-1.5">
+                        {(['fluid', 'soft', 'sharp', 'bounce'] as AnimationStyle[]).map((st) => {
+                          const active = prefs.animStyle === st;
+                          return (
+                            <button
+                              key={st}
+                              type="button"
+                              onClick={() => setPrefs((p) => ({ ...p, animStyle: st }))}
+                              className="flex-1 py-1.5 rounded-lg text-[11px] font-medium transition-all active:scale-95"
+                              style={{
+                                backgroundColor: active ? accentHex : '#1E1E24',
+                                color: active ? '#000' : '#E4E4E7',
+                              }}
+                            >
+                              {st.charAt(0).toUpperCase() + st.slice(1)}
+                            </button>
+                          );
+                        })}
+                      </div>
 
-                  <div>
-                    <div className="flex justify-between text-[11px] text-neutral-400 mb-1">
-                      <span>Intensity</span>
-                      <span className="tabular-nums">{prefs.animIntensity.toFixed(1)}x</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0.3}
-                      max={2.0}
-                      step={0.1}
-                      value={prefs.animIntensity}
-                      onChange={(e) =>
-                        setPrefs((p) => ({ ...p, animIntensity: parseFloat(e.target.value) }))
-                      }
-                      className="w-full accent-white"
-                    />
-                  </div>
-
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] text-neutral-200">Lightweight mode</span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setPrefs((p) => ({ ...p, lightweightMode: !p.lightweightMode }))
-                      }
-                      className={`px-2 py-0.5 rounded-md text-[11px] font-medium ${
-                        prefs.lightweightMode
-                          ? 'bg-white text-black'
-                          : 'bg-neutral-800 text-neutral-400'
-                      }`}
-                    >
-                      {prefs.lightweightMode ? 'On' : 'Off'}
-                    </button>
-                  </div>
-
-                  {/* Accent Hue + Saturation */}
-                  <div className="space-y-1.5 pt-1 border-t border-white/10">
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="flex items-center gap-2 text-neutral-200">
-                        <span
-                          className="w-3.5 h-3.5 rounded-full border border-white/25 inline-block"
-                          style={{ backgroundColor: accentHex }}
-                        />
-                        Accent Color
-                      </span>
-                      <span className="font-mono text-neutral-400">{accentHex}</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={360}
-                      value={prefs.accentHue}
-                      onChange={(e) =>
-                        setPrefs((p) => ({ ...p, accentHue: Number(e.target.value) }))
-                      }
-                      className="w-full accent-white"
-                      aria-label="Accent hue"
-                    />
-                    <input
-                      type="range"
-                      min={0}
-                      max={100}
-                      value={prefs.accentSaturation}
-                      onChange={(e) =>
-                        setPrefs((p) => ({ ...p, accentSaturation: Number(e.target.value) }))
-                      }
-                      className="w-full accent-white"
-                      aria-label="Accent saturation"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2 pt-1">
-                    <div>
-                      <span className="text-[10px] text-neutral-400 block mb-1">
-                        Opacity {Math.round(prefs.drawerAlpha * 100)}%
-                      </span>
-                      <input
-                        type="range"
-                        min={0.25}
-                        max={0.98}
-                        step={0.01}
-                        value={prefs.drawerAlpha}
-                        onChange={(e) =>
-                          setPrefs((p) => ({ ...p, drawerAlpha: parseFloat(e.target.value) }))
-                        }
-                        className="w-full accent-white"
-                      />
-                    </div>
-                    <div>
-                      <span className="text-[10px] text-neutral-400 block mb-1">
-                        Blur {prefs.drawerBlur}px
-                      </span>
-                      <input
-                        type="range"
-                        min={0}
-                        max={36}
-                        value={prefs.drawerBlur}
-                        onChange={(e) =>
-                          setPrefs((p) => ({ ...p, drawerBlur: Number(e.target.value) }))
-                        }
-                        className="w-full accent-white"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Icon Shapes */}
-                  <div className="flex gap-1.5 pt-1">
-                    {(['circle', 'squircle', 'square'] as IconShape[]).map((sh) => {
-                      const active = prefs.iconShape === sh;
-                      return (
-                        <button
-                          key={sh}
-                          type="button"
-                          onClick={() => setPrefs((p) => ({ ...p, iconShape: sh }))}
-                          className="flex-1 py-1.5 rounded-lg text-[11px] font-medium"
-                          style={{
-                            backgroundColor: active ? accentHex : '#1E1E24',
-                            color: active ? '#000' : '#E4E4E7',
-                          }}
-                        >
-                          {sh.charAt(0).toUpperCase() + sh.slice(1)}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Backup & Restore */}
-                <div className="rounded-2xl bg-[#141417] border border-white/10 p-3.5 space-y-2">
-                  <p className="text-xs font-semibold text-white">Backup & Restore</p>
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        navigator.clipboard?.writeText(JSON.stringify(prefs, null, 2));
-                        setLaunchToast('Copied settings JSON');
-                      }}
-                      className="flex-1 py-2 rounded-xl border border-white/15 text-[11px] text-white hover:bg-white/10"
-                    >
-                      Copy JSON
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setBackupRestoreOpen((v) => !v)}
-                      className="flex-1 py-2 rounded-xl border border-white/15 text-[11px] text-white hover:bg-white/10"
-                    >
-                      Restore JSON
-                    </button>
-                  </div>
-                  {backupRestoreOpen && (
-                    <div className="space-y-2 pt-1">
-                      <textarea
-                        rows={3}
-                        value={restoreText}
-                        onChange={(e) => setRestoreText(e.target.value)}
-                        placeholder="Paste Fluix JSON..."
-                        className="w-full p-2 rounded-xl bg-black border border-white/15 font-mono text-[10px] text-white"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          try {
-                            const parsed = JSON.parse(restoreText);
-                            setPrefs((p) => ({ ...p, ...parsed }));
-                            setBackupRestoreOpen(false);
-                            setRestoreText('');
-                            setLaunchToast('Settings restored');
-                          } catch {
-                            setLaunchToast('Invalid JSON');
+                      <div>
+                        <div className="flex justify-between text-[11px] text-neutral-400 mb-1">
+                          <span>Intensity</span>
+                          <span className="tabular-nums">{prefs.animIntensity.toFixed(1)}x</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.3}
+                          max={2.0}
+                          step={0.1}
+                          value={prefs.animIntensity}
+                          onChange={(e) =>
+                            setPrefs((p) => ({ ...p, animIntensity: parseFloat(e.target.value) }))
                           }
-                        }}
-                        className="w-full py-1.5 rounded-lg text-[11px] font-semibold text-black"
-                        style={{ backgroundColor: accentHex }}
-                      >
-                        Apply Backup
-                      </button>
+                          className="w-full accent-white"
+                        />
+                      </div>
+
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] text-neutral-200">Lightweight mode</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPrefs((p) => ({ ...p, lightweightMode: !p.lightweightMode }))
+                          }
+                          className={`px-2 py-0.5 rounded-md text-[11px] font-medium ${
+                            prefs.lightweightMode
+                              ? 'bg-white text-black'
+                              : 'bg-neutral-800 text-neutral-400'
+                          }`}
+                        >
+                          {prefs.lightweightMode ? 'On' : 'Off'}
+                        </button>
+                      </div>
+
+                      <div className="space-y-1.5 pt-1 border-t border-white/10">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="flex items-center gap-2 text-neutral-200">
+                            <span
+                              className="w-3.5 h-3.5 rounded-full border border-white/25 inline-block"
+                              style={{ backgroundColor: accentHex }}
+                            />
+                            Accent Color
+                          </span>
+                          <span className="font-mono text-neutral-400">{accentHex}</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={360}
+                          value={prefs.accentHue}
+                          onChange={(e) =>
+                            setPrefs((p) => ({ ...p, accentHue: Number(e.target.value) }))
+                          }
+                          className="w-full accent-white"
+                          aria-label="Accent hue"
+                        />
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          value={prefs.accentSaturation}
+                          onChange={(e) =>
+                            setPrefs((p) => ({ ...p, accentSaturation: Number(e.target.value) }))
+                          }
+                          className="w-full accent-white"
+                          aria-label="Accent saturation"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2 pt-1">
+                        <div>
+                          <span className="text-[10px] text-neutral-400 block mb-1">
+                            Opacity {Math.round(prefs.drawerAlpha * 100)}%
+                          </span>
+                          <input
+                            type="range"
+                            min={0.25}
+                            max={0.98}
+                            step={0.01}
+                            value={prefs.drawerAlpha}
+                            onChange={(e) =>
+                              setPrefs((p) => ({ ...p, drawerAlpha: parseFloat(e.target.value) }))
+                            }
+                            className="w-full accent-white"
+                          />
+                        </div>
+                        <div>
+                          <span className="text-[10px] text-neutral-400 block mb-1">
+                            Blur {prefs.drawerBlur}px
+                          </span>
+                          <input
+                            type="range"
+                            min={0}
+                            max={36}
+                            value={prefs.drawerBlur}
+                            onChange={(e) =>
+                              setPrefs((p) => ({ ...p, drawerBlur: Number(e.target.value) }))
+                            }
+                            className="w-full accent-white"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex gap-1.5 pt-1">
+                        {(['circle', 'squircle', 'square'] as IconShape[]).map((sh) => {
+                          const active = prefs.iconShape === sh;
+                          return (
+                            <button
+                              key={sh}
+                              type="button"
+                              onClick={() => setPrefs((p) => ({ ...p, iconShape: sh }))}
+                              className="flex-1 py-1.5 rounded-lg text-[11px] font-medium transition-all active:scale-95"
+                              style={{
+                                backgroundColor: active ? accentHex : '#1E1E24',
+                                color: active ? '#000' : '#E4E4E7',
+                              }}
+                            >
+                              {sh.charAt(0).toUpperCase() + sh.slice(1)}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
                   )}
-                </div>
 
-                {/* Updates (Updater.kt) */}
-                <div className="rounded-2xl bg-[#141417] border border-white/10 p-3.5 space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <p className="text-xs font-semibold text-white">Updates</p>
-                    <button
-                      type="button"
-                      onClick={() => setScreen('settings_welcome')}
-                      className="text-[10px] text-neutral-400 hover:text-white underline"
-                    >
-                      Replay First Launch
-                    </button>
-                  </div>
-                  <p className="text-[11px] font-mono text-neutral-400">
-                    Build #42 · a8f3c19 · latest
-                  </p>
-                  {updateStatus === 'checking' && (
-                    <p className="text-[11px] text-neutral-300">Fetching version.json...</p>
+                  {settingsRoute === 'private' && (
+                    <div className="rounded-2xl bg-[#141417] border border-white/10 p-4 space-y-3">
+                      <div className="flex items-center gap-2">
+                        <Lock className="w-4 h-4" style={{ color: accentHex }} />
+                        <p className="text-xs font-semibold text-white">
+                          {prefs.privatePackages.length} hidden in Private
+                        </p>
+                      </div>
+                      <p className="text-[11px] text-neutral-400 leading-relaxed">
+                        Long-press any app inside your Home drawer to move it to Private. Hidden apps disappear from search until unlocked with biometrics and re-lock when the drawer closes.
+                      </p>
+                      {prefs.privatePackages.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPrefs((p) => ({ ...p, privatePackages: [] }));
+                            setLaunchToast('All apps restored to drawer');
+                          }}
+                          className="w-full py-2 rounded-xl border border-white/15 text-xs text-white hover:bg-white/10"
+                        >
+                          Unhide all private apps
+                        </button>
+                      )}
+                    </div>
                   )}
-                  {updateStatus === 'uptodate' && (
-                    <p className="text-[11px]" style={{ color: accentHex }}>
-                      Up to date (OTA web bundle synced)
-                    </p>
-                  )}
-                  {updateStatus === 'available' && (
-                    <p className="text-[11px]" style={{ color: accentHex }}>
-                      New build #43 available · OTA web bundle updated
-                    </p>
-                  )}
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setUpdateStatus('checking');
-                        setTimeout(() => setUpdateStatus('available'), 650);
-                      }}
-                      className="flex-1 py-2 rounded-xl border border-white/15 text-[11px] text-white hover:bg-white/10"
-                    >
-                      Check updates
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setScreen('web_activity')}
-                      className="flex-1 py-2 rounded-xl border border-white/15 text-[11px] text-white hover:bg-white/10"
-                    >
-                      What's New
-                    </button>
-                  </div>
-                  {updateStatus === 'available' && (
-                    <button
-                      type="button"
-                      onClick={() => setLaunchToast('Opened Fluix.apk release download')}
-                      className="w-full py-2 rounded-xl text-[11px] font-semibold text-black flex items-center justify-center gap-1.5"
-                      style={{ backgroundColor: accentHex }}
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      Download new APK
-                    </button>
+
+                  {settingsRoute === 'backup' && (
+                    <>
+                      <div className="rounded-2xl bg-[#141417] border border-white/10 p-3.5 space-y-2">
+                        <p className="text-xs font-semibold text-white">Backup &amp; Restore</p>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(JSON.stringify(prefs, null, 2));
+                              setLaunchToast('Copied settings JSON');
+                            }}
+                            className="flex-1 py-2 rounded-xl border border-white/15 text-[11px] text-white hover:bg-white/10"
+                          >
+                            Copy JSON
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setBackupRestoreOpen((v) => !v)}
+                            className="flex-1 py-2 rounded-xl border border-white/15 text-[11px] text-white hover:bg-white/10"
+                          >
+                            Restore JSON
+                          </button>
+                        </div>
+                        {backupRestoreOpen && (
+                          <div className="space-y-2 pt-1">
+                            <textarea
+                              rows={3}
+                              value={restoreText}
+                              onChange={(e) => setRestoreText(e.target.value)}
+                              placeholder="Paste Fluix JSON..."
+                              className="w-full p-2 rounded-xl bg-black border border-white/15 font-mono text-[10px] text-white"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                try {
+                                  const parsed = JSON.parse(restoreText);
+                                  setPrefs((p) => ({ ...p, ...parsed }));
+                                  setBackupRestoreOpen(false);
+                                  setRestoreText('');
+                                  setLaunchToast('Settings restored');
+                                } catch {
+                                  setLaunchToast('Invalid JSON');
+                                }
+                              }}
+                              className="w-full py-1.5 rounded-lg text-[11px] font-semibold text-black"
+                              style={{ backgroundColor: accentHex }}
+                            >
+                              Apply Backup
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="rounded-2xl bg-[#141417] border border-white/10 p-3.5 space-y-2.5">
+                        <div className="flex items-center justify-between">
+                          <p className="text-xs font-semibold text-white">Updates</p>
+                          <button
+                            type="button"
+                            onClick={() => setScreen('settings_welcome')}
+                            className="text-[10px] text-neutral-400 hover:text-white underline"
+                          >
+                            Replay First Launch
+                          </button>
+                        </div>
+                        <p className="text-[11px] font-mono text-neutral-400">
+                          Build #42 · a8f3c19 · latest
+                        </p>
+                        {updateStatus === 'checking' && (
+                          <p className="text-[11px] text-neutral-300">Fetching version.json...</p>
+                        )}
+                        {updateStatus === 'uptodate' && (
+                          <p className="text-[11px]" style={{ color: accentHex }}>
+                            Up to date (OTA web bundle synced)
+                          </p>
+                        )}
+                        {updateStatus === 'available' && (
+                          <p className="text-[11px]" style={{ color: accentHex }}>
+                            New build #43 available · OTA web bundle updated
+                          </p>
+                        )}
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setUpdateStatus('checking');
+                              setTimeout(() => setUpdateStatus('available'), 650);
+                            }}
+                            className="flex-1 py-2 rounded-xl border border-white/15 text-[11px] text-white hover:bg-white/10"
+                          >
+                            Check updates
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setScreen('web_activity')}
+                            className="flex-1 py-2 rounded-xl border border-white/15 text-[11px] text-white hover:bg-white/10"
+                          >
+                            What's New
+                          </button>
+                        </div>
+                        {updateStatus === 'available' && (
+                          <button
+                            type="button"
+                            onClick={() => setLaunchToast('Opened Fluix.apk release download')}
+                            className="w-full py-2 rounded-xl text-[11px] font-semibold text-black flex items-center justify-center gap-1.5"
+                            style={{ backgroundColor: accentHex }}
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            Download new APK
+                          </button>
+                        )}
+                      </div>
+                    </>
                   )}
                 </div>
               </div>
             )}
 
-            {/* SCREEN: WEB ACTIVITY (WebActivity.kt OTA preview) */}
+            {/* SCREEN: WEB ACTIVITY */}
             {screen === 'web_activity' && (
               <div className="flex-1 bg-[#08080a] flex flex-col">
                 <div className="flex items-center justify-between px-4 py-2.5 border-b border-white/10">
@@ -1276,18 +1396,13 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                     </div>
                   </div>
                   <div className="rounded-xl bg-[#121216] border border-[#24242b] p-4 space-y-2">
-                    <h5 className="text-xs font-semibold text-white">Core Minimalism (v1.2)</h5>
+                    <h5 className="text-xs font-semibold text-white">Main Menu, Motion &amp; Pinning (v1.2)</h5>
                     <ul className="text-[11px] text-neutral-400 space-y-1.5 list-disc pl-4">
-                      <li>Untouched wallpaper with search bar and optional pinned shortcuts.</li>
-                      <li>Single-progress animated drawer with Android 12+ background blur.</li>
-                      <li>Time-bucket smart suggestions and auto-locking Private vault.</li>
+                      <li>Clean Main Menu hub in Fluix settings to reach every feature fast.</li>
+                      <li>System-wide animations across screens, drawer, and quick settings.</li>
+                      <li>Shortcut pinning enabled without Accessibility service permissions.</li>
+                      <li>Full-color native app icons in the drawer and pinned shortcuts.</li>
                     </ul>
-                  </div>
-                  <div className="rounded-xl bg-[#121216] border border-[#24242b] p-4 space-y-1.5">
-                    <h5 className="text-xs font-semibold text-white">Over-the-Air Web Bundle</h5>
-                    <p className="text-[11px] text-neutral-400">
-                      Loaded from <code className="text-neutral-200">filesDir/web_ota/index.html</code> when available, falling back to bundled assets.
-                    </p>
                   </div>
                 </div>
               </div>
@@ -1302,64 +1417,56 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
           </div>
         </div>
 
-        {/* Accessible Gesture Bar beneath Device Frame */}
+        {/* Navigation Controls beneath Device Frame */}
         <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5">
           <button
             type="button"
             onClick={() => {
               setScreen('home');
-              runGesture(prefs.swipeUp);
+              setDrawerOpen(true);
             }}
             className="px-3 py-1.5 rounded-lg bg-white border border-neutral-200 text-xs font-medium text-neutral-800 hover:bg-neutral-100 transition-colors"
           >
-            Swipe Up
+            Open Drawer
           </button>
           <button
             type="button"
             onClick={() => {
               setScreen('home');
-              if (drawerOpen) {
-                setDrawerOpen(false);
-                setQuery('');
+              setDrawerOpen(false);
+              setQuery('');
+            }}
+            className="px-3 py-1.5 rounded-lg bg-white border border-neutral-200 text-xs font-medium text-neutral-800 hover:bg-neutral-100 transition-colors"
+          >
+            Close Drawer
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (screen === 'home') {
+                setSettingsRoute('menu');
+                setScreen('settings');
               } else {
-                runGesture(prefs.swipeDown);
+                setScreen('home');
               }
             }}
-            className="px-3 py-1.5 rounded-lg bg-white border border-neutral-200 text-xs font-medium text-neutral-800 hover:bg-neutral-100 transition-colors"
-          >
-            Swipe Down
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setScreen('home');
-              runGesture(prefs.doubleTap);
-            }}
-            className="px-3 py-1.5 rounded-lg bg-white border border-neutral-200 text-xs font-medium text-neutral-800 hover:bg-neutral-100 transition-colors"
-          >
-            Double Tap
-          </button>
-          <button
-            type="button"
-            onClick={() => setScreen(screen === 'home' ? 'settings' : 'home')}
             className="px-3 py-1.5 rounded-lg bg-neutral-900 text-xs font-medium text-white hover:bg-neutral-800 transition-colors"
           >
-            {screen === 'home' ? 'Open Fluix App' : 'Back to Home'}
+            {screen === 'home' ? 'Open Fluix Menu' : 'Back to Home'}
           </button>
         </div>
       </div>
 
       {/* Right Column: Live Environment & Preferences Workbench */}
       <div className="flex-1 w-full space-y-6">
-        {/* Environment Controls */}
         <div className="bg-white border border-neutral-200 rounded-2xl p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-lg font-display font-semibold text-neutral-950">
-                Device Environment & State
+                Device Environment &amp; State
               </h2>
               <p className="text-sm text-neutral-500">
-                Test untouched wallpapers, time-bucket suggestions, and external icon-changer pin intents.
+                Test untouched wallpapers, time-bucket suggestions, and external icon-changer shortcut pinning.
               </p>
             </div>
             <button
@@ -1372,7 +1479,6 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
             </button>
           </div>
 
-          {/* Wallpaper Picker */}
           <div className="space-y-2">
             <label className="text-xs font-medium text-neutral-600 block">
               System Wallpaper (untouched on home screen)
@@ -1411,7 +1517,6 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
             </div>
           </div>
 
-          {/* Time Bucket Switcher */}
           <div className="space-y-2">
             <label className="text-xs font-medium text-neutral-600 block">
               Active Time Bucket (drives top 4 Smart Suggestions)
@@ -1440,7 +1545,6 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
             </div>
           </div>
 
-          {/* External Icon-Changer PinActivity Tester */}
           <div className="pt-4 border-t border-neutral-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <p className="text-sm font-medium text-neutral-900">
@@ -1472,7 +1576,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                 Live Prefs State (Prefs.kt)
               </h3>
               <p className="text-xs text-neutral-500">
-                Changes made inside the Fluix Settings app or drawer update this JSON structure in real time.
+                Changes made inside the Fluix Main Menu or drawer update this JSON structure in real time.
               </p>
             </div>
             <button
@@ -1494,10 +1598,10 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
               </span>
             </div>
             <div className="p-3 rounded-xl bg-neutral-50 border border-neutral-200/80">
-              <span className="text-neutral-500 block">Accessibility</span>
+              <span className="text-neutral-500 block">Shortcut Pinning</span>
               <span className="font-medium text-neutral-900 flex items-center gap-1 mt-0.5">
-                <Shield className="w-3.5 h-3.5 text-neutral-700" />
-                {prefs.accessibilityEnabled ? 'Connected' : 'Disabled'}
+                <Pin className="w-3.5 h-3.5 text-neutral-700" />
+                {prefs.shortcutPinningEnabled ? 'Enabled' : 'Disabled'}
               </span>
             </div>
             <div className="p-3 rounded-xl bg-neutral-50 border border-neutral-200/80">
@@ -1517,10 +1621,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
           <pre className="p-4 rounded-xl bg-neutral-950 text-neutral-200 font-mono text-[11px] leading-relaxed overflow-x-auto max-h-60">
             {JSON.stringify(
               {
-                gesturesEnabled: prefs.gesturesEnabled,
-                swipeUp: prefs.swipeUp,
-                swipeDown: prefs.swipeDown,
-                doubleTap: prefs.doubleTap,
+                shortcutPinningEnabled: prefs.shortcutPinningEnabled,
                 animStyle: prefs.animStyle,
                 animIntensity: prefs.animIntensity,
                 lightweightMode: prefs.lightweightMode,
