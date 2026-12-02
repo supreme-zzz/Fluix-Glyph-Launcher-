@@ -161,12 +161,20 @@ class PinActivity : ComponentActivity() {
 
                     val bmp = runCatching { previewDrawable?.let { drawableToSoftwareBitmap(it, 256) } }.getOrNull()
 
+                    val scExtras = request.extras
+                    val scCols = (scExtras?.getInt("spanX", 0)?.takeIf { it > 0 }
+                        ?: scExtras?.getInt("colSpan", 0)?.takeIf { it > 0 } ?: 1)
+                        .coerceIn(1, prefs.homeCols)
+                    val scRows = (scExtras?.getInt("spanY", 0)?.takeIf { it > 0 }
+                        ?: scExtras?.getInt("rowSpan", 0)?.takeIf { it > 0 } ?: 1)
+                        .coerceIn(1, prefs.homeRows)
+
                     showDynamicConfirmation(
                         prefs = prefs,
                         preview = PendingPinPreview(
                             title = label,
                             subtitle = appLabel,
-                            sizeTag = "1 × 1",
+                            sizeTag = "$scCols × $scRows",
                             icon = bmp,
                             isWidget = false
                         ),
@@ -215,7 +223,9 @@ class PinActivity : ComponentActivity() {
                                     shortcutId = info.id,
                                     label = label,
                                     shortcutIntentUri = targetUri,
-                                    customIconPath = iconPath
+                                    customIconPath = iconPath,
+                                    colSpan = scCols,
+                                    rowSpan = scRows
                                 )
                                 Toast.makeText(this, "Added $label to Home", Toast.LENGTH_SHORT).show()
                             } else {
@@ -237,8 +247,13 @@ class PinActivity : ComponentActivity() {
                     val providerPkg = provider.provider.packageName
                     val label = provider.loadLabel(packageManager)?.toString()?.takeIf { it.isNotBlank() }
                         ?: "Widget"
-                    val colSpan = ((provider.minWidth + 30) / 70).coerceIn(1, prefs.homeCols)
-                    val rowSpan = ((provider.minHeight + 30) / 70).coerceIn(1, prefs.homeRows)
+                    val (colSpan, rowSpan) = resolveWidgetCellSpan(
+                        context = this,
+                        info = provider,
+                        maxCols = prefs.homeCols,
+                        maxRows = prefs.homeRows,
+                        extras = request.extras
+                    )
 
                     @Suppress("DEPRECATION")
                     val previewRv = runCatching {
@@ -273,13 +288,16 @@ class PinActivity : ComponentActivity() {
                             }
 
                             val awm = AppWidgetManager.getInstance(this)
-                            val minW = (colSpan * 72).coerceAtLeast(72)
-                            val minH = (rowSpan * 72).coerceAtLeast(72)
+                            val dm = resources.displayMetrics
+                            val cellWdp = (((dm.widthPixels / dm.density) - 20f) / prefs.homeCols).coerceAtLeast(60f)
+                            val cellHdp = (((dm.heightPixels / dm.density) * 0.72f) / prefs.homeRows).coerceAtLeast(64f)
+                            val minW = (colSpan * cellWdp).toInt().coerceAtLeast(60)
+                            val minH = (rowSpan * cellHdp).toInt().coerceAtLeast(64)
                             val sizeBundle = Bundle().apply {
                                 putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, minW)
                                 putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, minH)
-                                putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, minW + 64)
-                                putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, minH + 64)
+                                putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, minW)
+                                putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, minH)
                             }
                             val options = Bundle(sizeBundle).apply {
                                 putInt(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
@@ -381,13 +399,19 @@ class PinActivity : ComponentActivity() {
 
             val targetUri = legacyShortcutIntent.toUri(Intent.URI_INTENT_SCHEME)
             val legacyId = "legacy_${UUID.randomUUID().toString().take(8)}"
+            val legCols = (intent.getIntExtra("spanX", 0).takeIf { it > 0 }
+                ?: intent.getIntExtra("colSpan", 0).takeIf { it > 0 } ?: 1)
+                .coerceIn(1, prefs.homeCols)
+            val legRows = (intent.getIntExtra("spanY", 0).takeIf { it > 0 }
+                ?: intent.getIntExtra("rowSpan", 0).takeIf { it > 0 } ?: 1)
+                .coerceIn(1, prefs.homeRows)
 
             showDynamicConfirmation(
                 prefs = prefs,
                 preview = PendingPinPreview(
                     title = label,
                     subtitle = legacyPkg,
-                    sizeTag = "1 × 1",
+                    sizeTag = "$legCols × $legRows",
                     icon = bmp,
                     isWidget = false
                 ),
@@ -402,7 +426,9 @@ class PinActivity : ComponentActivity() {
                         shortcutId = legacyId,
                         label = label,
                         shortcutIntentUri = targetUri,
-                        customIconPath = iconPath
+                        customIconPath = iconPath,
+                        colSpan = legCols,
+                        rowSpan = legRows
                     )
                     Toast.makeText(this, "Added $label to Home", Toast.LENGTH_SHORT).show()
                     finish()

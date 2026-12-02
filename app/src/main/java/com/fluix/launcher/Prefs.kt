@@ -301,6 +301,34 @@ class Prefs(context: Context) {
         get() = sp.getString("ota_sha", "") ?: ""
         set(v) = sp.edit().putString("ota_sha", v).apply()
 
+    var privateBiometricEnabled: Boolean
+        get() = sp.getBoolean("private_biometric_enabled", true)
+        set(v) = sp.edit().putBoolean("private_biometric_enabled", v).apply()
+
+    fun hasPrivatePasscode(): Boolean =
+        !sp.getString("private_passcode_hash", null).isNullOrBlank()
+
+    fun setPrivatePasscode(raw: String) {
+        val clean = raw.trim()
+        if (clean.isEmpty()) {
+            sp.edit().remove("private_passcode_hash").apply()
+            return
+        }
+        sp.edit().putString("private_passcode_hash", hashPasscode(clean)).apply()
+    }
+
+    fun verifyPrivatePasscode(raw: String): Boolean {
+        val stored = sp.getString("private_passcode_hash", null) ?: return false
+        if (stored.isBlank()) return false
+        return stored == hashPasscode(raw.trim())
+    }
+
+    private fun hashPasscode(raw: String): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        val bytes = digest.digest(("fluix_priv_v1:$raw").toByteArray(Charsets.UTF_8))
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
+
     fun accentColor(): Color {
         if (accentSaturation <= 0.01f) return Color.White
         return Color.hsl(accentHue, accentSaturation, 0.60f)
@@ -431,9 +459,14 @@ class Prefs(context: Context) {
         return GridSlotTarget(nextPage, 0, 0)
     }
 
+    fun middleOutDockColumns(): List<Int> =
+        (0 until homeCols).sortedWith(
+            compareBy<Int>({ kotlin.math.abs(it * 2 - (homeCols - 1)) }, { it })
+        )
+
     fun findFirstDockSlot(items: List<HomeItem>): Int {
         val occupied = items.filter { it.isDock }.map { it.col }.toSet()
-        for (c in 0 until homeCols) {
+        for (c in middleOutDockColumns()) {
             if (c !in occupied) return c
         }
         return -1
@@ -502,11 +535,15 @@ class Prefs(context: Context) {
         label: String,
         preferredPage: Int = defaultHomePage,
         shortcutIntentUri: String = "",
-        customIconPath: String = ""
+        customIconPath: String = "",
+        colSpan: Int = 1,
+        rowSpan: Int = 1
     ): Boolean {
         val current = homeItems().toMutableList()
         val effectiveId = shortcutId.ifBlank { "sc_${UUID.randomUUID().toString().take(8)}" }
         val itemId = "shortcut:$packageName\u0001$effectiveId"
+        val safeColSpan = colSpan.coerceIn(1, homeCols)
+        val safeRowSpan = rowSpan.coerceIn(1, homeRows)
         val existingIdx = current.indexOfFirst { it.id == itemId }
         if (existingIdx >= 0) {
             val prev = current[existingIdx]
@@ -518,7 +555,12 @@ class Prefs(context: Context) {
             saveHomeItems(current)
             return true
         }
-        val slot = findTopLeftAvailableSlot(current, preferredPage = preferredPage)
+        val slot = findTopLeftAvailableSlot(
+            current,
+            preferredPage = preferredPage,
+            colSpan = safeColSpan,
+            rowSpan = safeRowSpan
+        )
         current.add(
             HomeItem(
                 id = itemId,
@@ -530,7 +572,9 @@ class Prefs(context: Context) {
                 label = label,
                 page = slot.page,
                 row = slot.row,
-                col = slot.col
+                col = slot.col,
+                colSpan = safeColSpan,
+                rowSpan = safeRowSpan
             )
         )
         saveHomeItems(current)
@@ -798,6 +842,31 @@ class Prefs(context: Context) {
             current[idx] = moving.copy(page = safePage, row = safeRow, col = safeCol, isDock = false)
             saveHomeItems(current)
         }
+    }
+
+    fun dockHomeItem(itemId: String): Boolean {
+        val current = homeItems().toMutableList()
+        val idx = current.indexOfFirst { it.id == itemId }
+        if (idx < 0) return false
+        val item = current[idx]
+        if (item.isDock || item.type == HomeItemType.WIDGET || item.colSpan > 1 || item.rowSpan > 1) return false
+        val dockCol = findFirstDockSlot(current)
+        if (dockCol < 0) return false
+        current[idx] = item.copy(page = 0, row = 0, col = dockCol, isDock = true)
+        saveHomeItems(current)
+        return true
+    }
+
+    fun undockHomeItem(itemId: String, preferredPage: Int = defaultHomePage): Boolean {
+        val current = homeItems().toMutableList()
+        val idx = current.indexOfFirst { it.id == itemId }
+        if (idx < 0) return false
+        val item = current[idx]
+        if (!item.isDock) return false
+        val slot = findTopLeftAvailableSlot(current, preferredPage = preferredPage)
+        current[idx] = item.copy(page = slot.page, row = slot.row, col = slot.col, isDock = false)
+        saveHomeItems(current)
+        return true
     }
 
     fun removeHomeItem(itemId: String) {

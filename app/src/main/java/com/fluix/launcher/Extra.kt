@@ -1,12 +1,20 @@
 package com.fluix.launcher
 
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ShortcutManager
+import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -24,7 +32,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -43,13 +51,24 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -59,6 +78,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -69,11 +89,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 
 private data class AccentSwatch(
     val name: String,
@@ -141,6 +171,24 @@ fun fluixIntOffsetSpring(prefs: Prefs): SpringSpec<IntOffset> {
         AnimStyle.BOUNCE -> 0.52f
         AnimStyle.SOFT -> 0.94f
         else -> 0.80f
+    }
+    val baseStiff = when (prefs.animStyle) {
+        AnimStyle.SOFT -> 240f
+        AnimStyle.BOUNCE -> 340f
+        else -> 420f
+    }
+    val stiffness = (baseStiff / prefs.animIntensity).coerceIn(100f, 1600f)
+    return spring(dampingRatio = damping, stiffness = stiffness)
+}
+
+fun fluixDpSpring(prefs: Prefs): SpringSpec<Dp> {
+    if (prefs.lightweightMode || prefs.animStyle == AnimStyle.SHARP) {
+        return spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessHigh)
+    }
+    val damping = when (prefs.animStyle) {
+        AnimStyle.BOUNCE -> 0.56f
+        AnimStyle.SOFT -> 0.94f
+        else -> 0.78f
     }
     val baseStiff = when (prefs.animStyle) {
         AnimStyle.SOFT -> 240f
@@ -311,53 +359,524 @@ fun ShortcutPinningSection(
     }
 }
 
+const val EXTRA_DECIPHER_AUTH = "com.fluix.launcher.DECIPHER_AUTH"
+private const val DECIPHER_CHANNEL_ID = "fluix_decipher_channel"
+private const val DECIPHER_NOTIF_ID = 7042
+
+fun sendDecipherNotification(context: Context): Boolean {
+    return runCatching {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channel = NotificationChannel(
+            DECIPHER_CHANNEL_ID,
+            "Decipher Private Key",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Tap to authenticate and reveal your hidden private apps"
+        }
+        nm.createNotificationChannel(channel)
+
+        val tapIntent = Intent(context, MainActivity::class.java).apply {
+            putExtra(EXTRA_DECIPHER_AUTH, true)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        val pi = PendingIntent.getActivity(
+            context,
+            DECIPHER_NOTIF_ID,
+            tapIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notif = NotificationCompat.Builder(context, DECIPHER_CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("Decipher")
+            .setContentText("Tap to verify fingerprint or password and reveal private apps")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(pi)
+            .build()
+
+        nm.notify(DECIPHER_NOTIF_ID, notif)
+        true
+    }.getOrDefault(false)
+}
+
 @Composable
 fun PrivateAppsSection(
     prefs: Prefs,
     accent: Color,
+    decipherTriggerTick: Int = 0,
+    onRequestBiometric: (onSuccess: () -> Unit, onFailureMsg: (String) -> Unit) -> Unit = { _, _ -> },
     onPrivateChanged: () -> Unit
 ) {
     val context = LocalContext.current
-    var privateCount by remember { mutableIntStateOf(prefs.privatePackages().size) }
+    var privateSet by remember { mutableStateOf(prefs.privatePackages()) }
     var hiddenCount by remember { mutableIntStateOf(prefs.hiddenPackages().size) }
+    var unlocked by remember { mutableStateOf(false) }
+    var hasPasscode by remember { mutableStateOf(prefs.hasPrivatePasscode()) }
+    var biometricEnabled by remember { mutableStateOf(prefs.privateBiometricEnabled) }
+    var passcodeInput by remember { mutableStateOf("") }
+    var confirmInput by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
+    var changingPassword by remember { mutableStateOf(false) }
+    var showAddApps by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf("") }
+    var installedApps by remember { mutableStateOf<List<AppEntry>>(emptyList()) }
+
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            if (sendDecipherNotification(context)) {
+                Toast.makeText(context, "Decipher notification sent — tap it to authenticate", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            Toast.makeText(context, "Allow notifications to send Decipher alert", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun triggerDecipher() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            if (sendDecipherNotification(context)) {
+                Toast.makeText(context, "Decipher notification sent — tap it to authenticate", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(context, "Could not send notification", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    LaunchedEffect(decipherTriggerTick) {
+        if (decipherTriggerTick > 0 && !unlocked) {
+            if (biometricEnabled) {
+                onRequestBiometric(
+                    {
+                        unlocked = true
+                        errorMsg = ""
+                    },
+                    { msg ->
+                        if (msg.isNotBlank()) Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    }
+                )
+            } else if (!hasPasscode) {
+                Toast.makeText(context, "Create a password below to access Private Space", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(context, "Enter your password to decipher private apps", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    LaunchedEffect(unlocked) {
+        if (unlocked && installedApps.isEmpty()) {
+            installedApps = loadInstalledApps(context)
+        }
+    }
 
     SectionCard("Private Vault") {
         Row(
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Icon(Icons.Default.Lock, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
-            Text(
-                "$privateCount hidden app${if (privateCount == 1) "" else "s"} in Private",
-                color = Color.White,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    if (unlocked) Icons.Default.LockOpen else Icons.Default.Lock,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(18.dp)
+                )
+                Column {
+                    Text(
+                        if (unlocked) "Vault unlocked (${privateSet.size} private)" else "Private apps hidden in Settings",
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Text(
+                        "Long-press any app in Drawer → Private to hide it here",
+                        color = Color(0xFF9A9AA6),
+                        fontSize = 11.sp
+                    )
+                }
+            }
+            if (unlocked) {
+                Text(
+                    "Lock",
+                    color = accent,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0xFF22222B))
+                        .clickable {
+                            unlocked = false
+                            passcodeInput = ""
+                            changingPassword = false
+                            showAddApps = false
+                        }
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
         }
-        Spacer(Modifier.height(10.dp))
-        Text(
-            "Long-press any app inside your Home drawer and choose Private. Hidden apps disappear from search and suggestions until unlocked with biometrics or device PIN.",
-            color = Color(0xFF9A9AA6),
-            fontSize = 12.sp,
-            lineHeight = 18.sp
-        )
+
+        Spacer(Modifier.height(12.dp))
+
+        if (!hasPasscode || changingPassword) {
+            Surface(
+                color = Color(0xFF1A1A22),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        if (changingPassword) "Change Private Password" else "Create Private Space Password",
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    PasscodeField(
+                        value = passcodeInput,
+                        onValueChange = {
+                            passcodeInput = it
+                            errorMsg = ""
+                        },
+                        placeholder = "Enter password (min 4 chars)",
+                        showPassword = showPassword,
+                        onToggleShow = { showPassword = !showPassword },
+                        accent = accent
+                    )
+                    PasscodeField(
+                        value = confirmInput,
+                        onValueChange = {
+                            confirmInput = it
+                            errorMsg = ""
+                        },
+                        placeholder = "Confirm password",
+                        showPassword = showPassword,
+                        onToggleShow = { showPassword = !showPassword },
+                        accent = accent
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Allow Fingerprint / Device PIN", color = Color.White, fontSize = 13.sp)
+                        Switch(
+                            checked = biometricEnabled,
+                            onCheckedChange = {
+                                biometricEnabled = it
+                                prefs.privateBiometricEnabled = it
+                            }
+                        )
+                    }
+                    if (errorMsg.isNotBlank()) {
+                        Text(errorMsg, color = Color(0xFFF87171), fontSize = 12.sp)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (changingPassword) {
+                            OutlinedButton(
+                                onClick = {
+                                    changingPassword = false
+                                    passcodeInput = ""
+                                    confirmInput = ""
+                                    errorMsg = ""
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Cancel", color = Color.White)
+                            }
+                        }
+                        Button(
+                            onClick = {
+                                val p = passcodeInput.trim()
+                                val c = confirmInput.trim()
+                                when {
+                                    p.length < 4 -> errorMsg = "Use at least 4 characters"
+                                    p != c -> errorMsg = "Passwords do not match"
+                                    else -> {
+                                        prefs.setPrivatePasscode(p)
+                                        hasPasscode = true
+                                        unlocked = true
+                                        changingPassword = false
+                                        passcodeInput = ""
+                                        confirmInput = ""
+                                        errorMsg = ""
+                                        Toast.makeText(context, "Private password saved", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.Black),
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier.weight(1.4f)
+                        ) {
+                            Text("Save & Unlock", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        } else if (!unlocked) {
+            Surface(
+                color = Color(0xFF1A1A22),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PasscodeField(
+                        value = passcodeInput,
+                        onValueChange = {
+                            passcodeInput = it
+                            errorMsg = ""
+                        },
+                        placeholder = "Enter Private Space password",
+                        showPassword = showPassword,
+                        onToggleShow = { showPassword = !showPassword },
+                        accent = accent
+                    )
+                    if (errorMsg.isNotBlank()) {
+                        Text(errorMsg, color = Color(0xFFF87171), fontSize = 12.sp)
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                if (prefs.verifyPrivatePasscode(passcodeInput)) {
+                                    unlocked = true
+                                    passcodeInput = ""
+                                    errorMsg = ""
+                                } else {
+                                    errorMsg = "Incorrect password"
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.Black),
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier.weight(1f).height(42.dp)
+                        ) {
+                            Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text("Unlock", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                        if (biometricEnabled) {
+                            OutlinedButton(
+                                onClick = {
+                                    onRequestBiometric(
+                                        {
+                                            unlocked = true
+                                            errorMsg = ""
+                                        },
+                                        { msg ->
+                                            if (msg.isNotBlank()) Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                        }
+                                    )
+                                },
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.weight(1f).height(42.dp)
+                            ) {
+                                Icon(Icons.Default.Fingerprint, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text("Fingerprint", color = Color.White, fontSize = 12.sp)
+                            }
+                        }
+                    }
+
+                    Button(
+                        onClick = { triggerDecipher() },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF282834), contentColor = Color.White),
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier.fillMaxWidth().height(44.dp)
+                    ) {
+                        Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.size(8.dp))
+                        Text("Decipher", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    }
+                    Text(
+                        "Tap Decipher to send a notification — clicking it prompts your fingerprint or password and reveals your private apps.",
+                        color = Color(0xFF9A9AA6),
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp
+                    )
+                }
+            }
+        }
+
         AnimatedVisibility(
-            visible = privateCount > 0,
+            visible = unlocked && !changingPassword,
             enter = fadeIn(fluixTween(prefs)) + expandVertically(fluixTween(prefs)),
             exit = fadeOut(fluixTween(prefs, 160)) + shrinkVertically(fluixTween(prefs, 160))
         ) {
-            Column {
-                Spacer(Modifier.height(12.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { triggerDecipher() },
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.NotificationsActive, contentDescription = null, tint = accent, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text("Decipher", color = Color.White, fontSize = 12.sp)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            changingPassword = true
+                            passcodeInput = ""
+                            confirmInput = ""
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Key, contentDescription = null, tint = accent, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text("Password", color = Color.White, fontSize = 12.sp)
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFF1B1B22))
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Fingerprint / Device PIN unlock", color = Color.White, fontSize = 13.sp)
+                    Switch(
+                        checked = biometricEnabled,
+                        onCheckedChange = {
+                            biometricEnabled = it
+                            prefs.privateBiometricEnabled = it
+                        }
+                    )
+                }
+
+                val privateEntries = remember(installedApps, privateSet) {
+                    installedApps.filter { it.packageName in privateSet }
+                }
+
+                if (privateSet.isEmpty()) {
+                    Surface(
+                        color = Color(0xFF1A1A20),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            "No private apps yet. Add apps below or long-press any app in the drawer → Private.",
+                            color = Color(0xFF9A9AA6),
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                } else {
+                    privateEntries.forEach { app ->
+                        val img = remember(app.icon) { app.icon.asImageBitmap() }
+                        Surface(
+                            color = Color(0xFF1B1B22),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .clickable { launchApp(context, prefs, app) }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Image(
+                                    bitmap = img,
+                                    contentDescription = app.label,
+                                    modifier = Modifier.size(34.dp).clip(shapeForIcon(prefs.iconShape))
+                                )
+                                Text(app.label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                                IconButton(onClick = { launchApp(context, prefs, app) }, modifier = Modifier.size(30.dp)) {
+                                    Icon(Icons.Default.OpenInNew, contentDescription = "Open", tint = accent, modifier = Modifier.size(16.dp))
+                                }
+                                IconButton(
+                                    onClick = {
+                                        prefs.togglePrivate(app.packageName)
+                                        privateSet = prefs.privatePackages()
+                                        onPrivateChanged()
+                                    },
+                                    modifier = Modifier.size(30.dp)
+                                ) {
+                                    Icon(Icons.Default.Close, contentDescription = "Unhide", tint = Color(0xFF9A9AA6), modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+
                 OutlinedButton(
-                    onClick = {
-                        prefs.clearPrivate()
-                        privateCount = 0
-                        onPrivateChanged()
-                        Toast.makeText(context, "All private apps restored to drawer", Toast.LENGTH_SHORT).show()
-                    },
+                    onClick = { showAddApps = !showAddApps },
+                    shape = RoundedCornerShape(999.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Unhide all private apps", color = Color.White)
+                    Icon(Icons.Default.Add, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text(if (showAddApps) "Hide app picker" else "Hide an app in Private", color = Color.White, fontSize = 12.sp)
+                }
+
+                AnimatedVisibility(
+                    visible = showAddApps,
+                    enter = fadeIn(fluixTween(prefs)) + expandVertically(fluixTween(prefs)),
+                    exit = fadeOut(fluixTween(prefs, 160)) + shrinkVertically(fluixTween(prefs, 160))
+                ) {
+                    val candidates = remember(installedApps, privateSet) {
+                        installedApps.filter { it.packageName !in privateSet && it.packageName != context.packageName }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        candidates.forEach { app ->
+                            val img = remember(app.icon) { app.icon.asImageBitmap() }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color(0xFF18181F))
+                                    .clickable {
+                                        prefs.togglePrivate(app.packageName)
+                                        privateSet = prefs.privatePackages()
+                                        onPrivateChanged()
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Image(
+                                    bitmap = img,
+                                    contentDescription = app.label,
+                                    modifier = Modifier.size(30.dp).clip(shapeForIcon(prefs.iconShape))
+                                )
+                                Text(app.label, color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                                Icon(Icons.Default.Lock, contentDescription = "Hide", tint = accent, modifier = Modifier.size(15.dp))
+                            }
+                        }
+                    }
+                }
+
+                if (privateSet.isNotEmpty()) {
+                    OutlinedButton(
+                        onClick = {
+                            prefs.clearPrivate()
+                            privateSet = emptySet()
+                            onPrivateChanged()
+                            Toast.makeText(context, "All private apps restored to drawer", Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Unhide all private apps", color = Color.White)
+                    }
                 }
             }
         }
@@ -379,7 +898,7 @@ fun PrivateAppsSection(
         }
         Spacer(Modifier.height(10.dp))
         Text(
-            "Long-press any app in the drawer and tap Hide to keep it out of sight without moving it into the biometric Private vault.",
+            "Long-press any app in the drawer and tap Hide to keep it out of sight without moving it into the locked Private vault.",
             color = Color(0xFF9A9AA6),
             fontSize = 12.sp,
             lineHeight = 18.sp
@@ -397,6 +916,49 @@ fun PrivateAppsSection(
             ) {
                 Text("Restore all hidden apps", color = Color.White)
             }
+        }
+    }
+}
+
+@Composable
+private fun PasscodeField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    showPassword: Boolean,
+    onToggleShow: () -> Unit,
+    accent: Color
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xFF24242E))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(modifier = Modifier.weight(1f)) {
+            if (value.isEmpty()) {
+                Text(placeholder, color = Color(0xFF9A9AA6), fontSize = 13.sp)
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = true,
+                textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
+                cursorBrush = SolidColor(accent),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        IconButton(onClick = onToggleShow, modifier = Modifier.size(24.dp)) {
+            Icon(
+                if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                contentDescription = null,
+                tint = Color(0xFF9A9AA6),
+                modifier = Modifier.size(16.dp)
+            )
         }
     }
 }

@@ -522,6 +522,7 @@ fun HomeItemActionSheet(
     accent: Color,
     iconShape: Shape,
     onMove: () -> Unit,
+    onToggleDock: () -> Unit,
     onCreateFolderFromItem: () -> Unit,
     onOpenFolder: () -> Unit,
     onResize: (Int, Int) -> Unit,
@@ -591,7 +592,7 @@ fun HomeItemActionSheet(
                     fontSize = 12.sp
                 )
 
-                if ((item.type == HomeItemType.WIDGET || item.type == HomeItemType.FOLDER) && !item.isDock) {
+                if ((item.type == HomeItemType.WIDGET || item.type == HomeItemType.SHORTCUT || item.type == HomeItemType.FOLDER) && !item.isDock) {
                     Spacer(Modifier.height(12.dp))
                     val maxC = if (item.type == HomeItemType.FOLDER) 3.coerceAtMost(prefs.homeCols) else prefs.homeCols
                     val maxR = if (item.type == HomeItemType.FOLDER) 3.coerceAtMost(prefs.homeRows) else prefs.homeRows
@@ -647,6 +648,13 @@ fun HomeItemActionSheet(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    if (item.type != HomeItemType.WIDGET && item.colSpan == 1 && item.rowSpan == 1) {
+                        ActionPill(
+                            icon = if (item.isDock) Icons.Default.Home else Icons.Default.Dock,
+                            label = if (item.isDock) "Move to Home" else "Move to Dock",
+                            onClick = onToggleDock
+                        )
+                    }
                     if (item.type == HomeItemType.FOLDER) {
                         ActionPill(Icons.Default.OpenInNew, "Open folder", onOpenFolder)
                     }

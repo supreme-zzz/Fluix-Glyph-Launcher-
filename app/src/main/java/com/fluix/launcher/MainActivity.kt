@@ -5,10 +5,13 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.provider.Settings
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -104,11 +107,15 @@ private enum class SettingsRoute(val title: String, val subtitle: String) {
     BACKUP_UPDATES("Backup & Updates", "JSON export, OTA & in-app self-updater")
 }
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
+
+    private var decipherRequestTick by mutableIntStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val prefs = Prefs(this)
+        handleDecipherIntent(intent)
 
         setContent {
             var refreshTick by remember { mutableIntStateOf(0) }
@@ -126,7 +133,15 @@ class MainActivity : ComponentActivity() {
                 )
             ) {
                 var stage by remember {
-                    mutableStateOf(if (prefs.firstLaunchDone) "settings" else "welcome")
+                    mutableStateOf(
+                        if (prefs.firstLaunchDone || decipherRequestTick > 0) "settings" else "welcome"
+                    )
+                }
+
+                LaunchedEffect(decipherRequestTick) {
+                    if (decipherRequestTick > 0) {
+                        stage = "settings"
+                    }
                 }
 
                 AnimatedContent(
@@ -149,12 +164,71 @@ class MainActivity : ComponentActivity() {
                             prefs = prefs,
                             accent = accent,
                             refreshTick = refreshTick,
+                            decipherRequestTick = decipherRequestTick,
+                            onRequestBiometric = { onSuccess, onFailureMsg ->
+                                promptPrivateBiometric(onSuccess, onFailureMsg)
+                            },
                             onPrefsChanged = { refreshTick++ },
                             onReplayWelcome = { stage = "welcome" }
                         )
                     }
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleDecipherIntent(intent)
+    }
+
+    private fun handleDecipherIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_DECIPHER_AUTH, false) == true) {
+            intent.removeExtra(EXTRA_DECIPHER_AUTH)
+            decipherRequestTick++
+        }
+    }
+
+    private fun promptPrivateBiometric(onSuccess: () -> Unit, onFailureMsg: (String) -> Unit) {
+        runCatching {
+            val manager = BiometricManager.from(this)
+            val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            val canAuth = manager.canAuthenticate(authenticators)
+            if (canAuth != BiometricManager.BIOMETRIC_SUCCESS) {
+                onFailureMsg("Fingerprint / screen lock not set up on this device — use your password")
+                return
+            }
+            val executor = ContextCompat.getMainExecutor(this)
+            val prompt = BiometricPrompt(
+                this,
+                executor,
+                object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                        super.onAuthenticationSucceeded(result)
+                        onSuccess()
+                    }
+
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                        super.onAuthenticationError(errorCode, errString)
+                        if (errorCode != BiometricPrompt.ERROR_USER_CANCELED &&
+                            errorCode != BiometricPrompt.ERROR_NEGATIVE_BUTTON &&
+                            errorCode != BiometricPrompt.ERROR_CANCELED
+                        ) {
+                            onFailureMsg(errString.toString())
+                        }
+                    }
+                }
+            )
+            val info = BiometricPrompt.PromptInfo.Builder()
+                .setTitle("Decipher Private Apps")
+                .setSubtitle("Verify fingerprint or device credential to reveal private apps")
+                .setAllowedAuthenticators(authenticators)
+                .build()
+            prompt.authenticate(info)
+        }.onFailure {
+            onFailureMsg("Biometric prompt unavailable — enter your password")
         }
     }
 }
@@ -260,13 +334,23 @@ private fun SettingsHost(
     prefs: Prefs,
     accent: Color,
     refreshTick: Int,
+    decipherRequestTick: Int,
+    onRequestBiometric: (onSuccess: () -> Unit, onFailureMsg: (String) -> Unit) -> Unit,
     onPrefsChanged: () -> Unit,
     onReplayWelcome: () -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    var route by remember { mutableStateOf(SettingsRoute.MENU) }
+    var route by remember {
+        mutableStateOf(if (decipherRequestTick > 0) SettingsRoute.PRIVATE else SettingsRoute.MENU)
+    }
     var isDefaultHome by remember { mutableStateOf(isDefaultLauncher(context)) }
+
+    LaunchedEffect(decipherRequestTick) {
+        if (decipherRequestTick > 0) {
+            route = SettingsRoute.PRIVATE
+        }
+    }
 
     BackHandler(enabled = route != SettingsRoute.MENU) {
         route = SettingsRoute.MENU
@@ -485,6 +569,8 @@ private fun SettingsHost(
                         PrivateAppsSection(
                             prefs = prefs,
                             accent = accent,
+                            decipherTriggerTick = decipherRequestTick,
+                            onRequestBiometric = onRequestBiometric,
                             onPrivateChanged = onPrefsChanged
                         )
                     }

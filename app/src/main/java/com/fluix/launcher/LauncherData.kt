@@ -17,6 +17,7 @@ import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Process
 import android.provider.ContactsContract
 import android.provider.Settings
@@ -509,6 +510,56 @@ suspend fun loadHomeShortcutIcons(
     result
 }
 
+fun resolveWidgetCellSpan(
+    context: Context,
+    info: AppWidgetProviderInfo,
+    maxCols: Int,
+    maxRows: Int,
+    extras: Bundle? = null
+): Pair<Int, Int> {
+    val opts = extras?.getBundle(AppWidgetManager.EXTRA_APPWIDGET_OPTIONS) ?: extras
+    if (opts != null) {
+        val spanX = opts.getInt("spanX", 0).takeIf { it > 0 }
+            ?: opts.getInt("colSpan", 0).takeIf { it > 0 }
+        val spanY = opts.getInt("spanY", 0).takeIf { it > 0 }
+            ?: opts.getInt("rowSpan", 0).takeIf { it > 0 }
+        if (spanX != null && spanY != null) {
+            return spanX.coerceIn(1, maxCols) to spanY.coerceIn(1, maxRows)
+        }
+        val optMinW = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)
+        val optMinH = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0)
+        if (optMinW > 0 && optMinH > 0) {
+            val dm = context.resources.displayMetrics
+            val cellWdp = (((dm.widthPixels / dm.density) - 20f) / maxCols).coerceAtLeast(60f)
+            val cellHdp = (((dm.heightPixels / dm.density) * 0.72f) / maxRows).coerceAtLeast(64f)
+            val c = kotlin.math.ceil((optMinW + 8f) / cellWdp.toDouble()).toInt().coerceIn(1, maxCols)
+            val r = kotlin.math.ceil((optMinH + 8f) / cellHdp.toDouble()).toInt().coerceIn(1, maxRows)
+            return c to r
+        }
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val tcW = info.targetCellWidth
+        val tcH = info.targetCellHeight
+        if (tcW > 0 && tcH > 0) {
+            return tcW.coerceIn(1, maxCols) to tcH.coerceIn(1, maxRows)
+        }
+    }
+    val dm = context.resources.displayMetrics
+    val cellWdp = (((dm.widthPixels / dm.density) - 20f) / maxCols).coerceAtLeast(60f)
+    val cellHdp = (((dm.heightPixels / dm.density) * 0.72f) / maxRows).coerceAtLeast(64f)
+    val cols = if (info.minWidth > 0) {
+        kotlin.math.ceil((info.minWidth + 8f) / cellWdp.toDouble()).toInt().coerceIn(1, maxCols)
+    } else {
+        1
+    }
+    val rows = if (info.minHeight > 0) {
+        kotlin.math.ceil((info.minHeight + 8f) / cellHdp.toDouble()).toInt().coerceIn(1, maxRows)
+    } else {
+        1
+    }
+    return cols to rows
+}
+
 suspend fun loadInstalledWidgets(
     context: Context,
     maxCols: Int,
@@ -529,8 +580,7 @@ suspend fun loadInstalledWidgets(
                 ?: runCatching { info.loadIcon(context, dpi) }.getOrNull()
                 ?: runCatching { pm.getApplicationIcon(pkg) }.getOrNull()
             val preview = runCatching { previewDrawable?.let { drawableToSoftwareBitmap(it, 160) } }.getOrNull()
-            val cols = ((info.minWidth + 30) / 70).coerceIn(1, maxCols)
-            val rows = ((info.minHeight + 30) / 70).coerceIn(1, maxRows)
+            val (cols, rows) = resolveWidgetCellSpan(context, info, maxCols, maxRows)
             WidgetProviderEntry(
                 providerInfo = info,
                 packageName = pkg,
