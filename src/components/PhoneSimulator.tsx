@@ -83,17 +83,23 @@ const ACCENT_SWATCHES = [
   { name: 'Rose', hue: 346, sat: 82, color: '#F43F5E' },
 ];
 
-function findTopLeftSlot(items: HomeGridItem[]): { row: number; col: number } {
-  const occupied = new Set(items.map((i) => `${i.row},${i.col}`));
-  for (let r = 0; r < HOME_ROWS; r++) {
-    for (let c = 0; c < HOME_COLS; c++) {
+function findTopLeftSlot(
+  items: HomeGridItem[],
+  cols: number = HOME_COLS,
+  rows: number = HOME_ROWS,
+  page: number = 0
+): { page: number; row: number; col: number } {
+  const occupied = new Set(
+    items.filter((i) => !i.isDock && i.page === page).map((i) => `${i.row},${i.col}`)
+  );
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
       if (!occupied.has(`${r},${c}`)) {
-        return { row: r, col: c };
+        return { page, row: r, col: c };
       }
     }
   }
-  const maxRow = items.reduce((m, i) => Math.max(m, i.row), HOME_ROWS - 1);
-  return { row: maxRow + 1, col: 0 };
+  return { page: page + 1, row: 0, col: 0 };
 }
 
 function renderAppGlyph(packageName: string, monogram: string) {
@@ -193,6 +199,8 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
   const [contextApp, setContextApp] = useState<AndroidAppItem | null>(null);
   const [contextHomeItem, setContextHomeItem] = useState<HomeGridItem | null>(null);
   const [movingHomeItem, setMovingHomeItem] = useState<HomeGridItem | null>(null);
+  const [currentPage, setCurrentPage] = useState(0);
+  const [emptyMenuOpen, setEmptyMenuOpen] = useState(false);
 
   const dragStartY = useRef<number | null>(null);
 
@@ -245,10 +253,11 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
 
   const nonPrivateApps = useMemo(() => {
     const priv = new Set(prefs.privatePackages);
+    const hidden = new Set(prefs.hiddenPackages);
     return apps
-      .filter((a) => !priv.has(a.packageName))
+      .filter((a) => !priv.has(a.packageName) && !hidden.has(a.packageName))
       .sort((a, b) => a.label.localeCompare(b.label));
-  }, [apps, prefs.privatePackages]);
+  }, [apps, prefs.privatePackages, prefs.hiddenPackages]);
 
   const privateApps = useMemo(() => {
     const priv = new Set(prefs.privatePackages);
@@ -315,7 +324,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
 
   const addAppToHomeTopLeft = (app: AndroidAppItem) => {
     const existing = prefs.homeItems.find(
-      (item) => item.type === 'app' && item.packageName === app.packageName
+      (item) => !item.isDock && item.type === 'app' && item.packageName === app.packageName
     );
     if (existing) {
       setPrefs((prev) => ({
@@ -325,7 +334,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
       setLaunchToast(`Removed ${app.label} from Home`);
     } else {
       setPrefs((prev) => {
-        const slot = findTopLeftSlot(prev.homeItems);
+        const slot = findTopLeftSlot(prev.homeItems, prev.homeCols, prev.homeRows, currentPage);
         const newItem: HomeGridItem = {
           id: `app:${app.packageName}`,
           type: 'app',
@@ -333,8 +342,12 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
           label: app.label,
           iconKey: app.monogram,
           customTint: app.accentHex,
+          page: slot.page,
           row: slot.row,
           col: slot.col,
+          colSpan: 1,
+          rowSpan: 1,
+          isDock: false,
         };
         return {
           ...prev,
@@ -368,7 +381,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
   const acceptPinRequest = () => {
     if (!pendingPinRequest) return;
     setPrefs((prev) => {
-      const slot = findTopLeftSlot(prev.homeItems);
+      const slot = findTopLeftSlot(prev.homeItems, prev.homeCols, prev.homeRows, currentPage);
       const gridItem: HomeGridItem = {
         id: `shortcut:${pendingPinRequest.id}`,
         type: 'shortcut',
@@ -377,8 +390,12 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
         label: pendingPinRequest.label,
         iconKey: pendingPinRequest.iconKey,
         customTint: pendingPinRequest.customTint,
+        page: slot.page,
         row: slot.row,
         col: slot.col,
+        colSpan: 1,
+        rowSpan: 1,
+        isDock: false,
       };
       return {
         ...prev,
@@ -639,12 +656,12 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                   </div>
                 </div>
 
-                {/* 5x6 Top-Left Home Grid + Bottom Apps Pill */}
+                {/* Multi-page Home Grid + Page Indicators + Dock */}
                 {!drawerOpen && (
-                  <div className="relative z-10 flex-1 flex flex-col justify-between px-2.5 pt-2 pb-4">
-                    <div className="space-y-1">
+                  <div className="relative z-10 flex-1 flex flex-col justify-between px-2.5 pt-2 pb-3">
+                    <div className="space-y-1 flex-1 flex flex-col justify-between">
                       {movingHomeItem && (
-                        <div className="mx-1 mb-1.5 px-3 py-1.5 rounded-xl bg-neutral-900/90 border border-white/15 flex items-center justify-between text-[11px]">
+                        <div className="mx-1 mb-1 px-3 py-1.5 rounded-xl bg-neutral-900/90 border border-white/15 flex items-center justify-between text-[11px]">
                           <span>Tap a spot for {movingHomeItem.label}</span>
                           <button
                             type="button"
@@ -657,11 +674,16 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                         </div>
                       )}
 
-                      <div className="grid grid-cols-5 gap-1.5">
-                        {Array.from({ length: HOME_ROWS * HOME_COLS }).map((_, idx) => {
-                          const r = Math.floor(idx / HOME_COLS);
-                          const c = idx % HOME_COLS;
-                          const item = prefs.homeItems.find((i) => i.row === r && i.col === c);
+                      <div
+                        className="grid gap-1"
+                        style={{ gridTemplateColumns: `repeat(${prefs.homeCols}, minmax(0, 1fr))` }}
+                      >
+                        {Array.from({ length: prefs.homeRows * prefs.homeCols }).map((_, idx) => {
+                          const r = Math.floor(idx / prefs.homeCols);
+                          const c = idx % prefs.homeCols;
+                          const item = prefs.homeItems.find(
+                            (i) => !i.isDock && i.page === currentPage && i.row === r && i.col === c
+                          );
                           const isSelectedMove = movingHomeItem?.id === item?.id;
                           return (
                             <div
@@ -674,12 +696,12 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                                 }
                               }}
                               onContextMenu={(e) => {
-                                if (!item) return;
                                 e.preventDefault();
-                                setContextHomeItem(item);
+                                if (item) setContextHomeItem(item);
+                                else setEmptyMenuOpen(true);
                               }}
-                              title={item ? 'Right-click to move/remove' : undefined}
-                              className={`h-[70px] rounded-xl flex flex-col items-center justify-start pt-1.5 px-0.5 transition-all ${
+                              title={item ? 'Right-click for item actions' : 'Right-click for Home options'}
+                              className={`h-[62px] rounded-xl flex flex-col items-center justify-start pt-1 px-0.5 transition-all ${
                                 movingHomeItem
                                   ? 'border border-dashed cursor-pointer hover:bg-white/10'
                                   : item
@@ -696,14 +718,23 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                             >
                               {item && (
                                 <>
-                                  <AppIconTile
-                                    packageName={item.packageName}
-                                    monogram={item.iconKey}
-                                    accentHex={item.customTint || '#3B82F6'}
-                                    shapeClass={shapeClass}
-                                    sizeClass="w-10 h-10"
-                                  />
-                                  <span className="mt-1 text-[10px] text-white/95 truncate max-w-[56px] drop-shadow">
+                                  <div className="relative">
+                                    <AppIconTile
+                                      packageName={item.packageName}
+                                      monogram={item.iconKey}
+                                      accentHex={item.customTint || '#3B82F6'}
+                                      shapeClass={shapeClass}
+                                      sizeClass="w-10 h-10"
+                                    />
+                                    {prefs.notificationBadgesEnabled &&
+                                      item.packageName === 'com.google.android.gm' && (
+                                        <span
+                                          className="absolute -top-0.5 -right-0.5 w-3 h-3 rounded-full border border-black"
+                                          style={{ backgroundColor: accentHex }}
+                                        />
+                                      )}
+                                  </div>
+                                  <span className="mt-0.5 text-[10px] text-white/95 truncate max-w-[54px] drop-shadow">
                                     {item.label}
                                   </span>
                                 </>
@@ -714,15 +745,78 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                       </div>
                     </div>
 
-                    <div className="flex justify-center">
-                      <button
-                        type="button"
-                        onClick={() => setDrawerOpen(true)}
-                        className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-full bg-black/45 border border-white/15 text-xs text-white/90 hover:bg-black/65 active:scale-95 transition-all"
-                      >
-                        <ChevronUp className="w-3.5 h-3.5" style={{ color: accentHex }} />
-                        Apps
-                      </button>
+                    <div className="space-y-1.5 pt-1">
+                      {prefs.homePageCount > 1 && (
+                        <div className="flex items-center justify-center gap-1.5">
+                          {Array.from({ length: prefs.homePageCount }).map((_, pIdx) => (
+                            <button
+                              key={pIdx}
+                              type="button"
+                              onClick={() => setCurrentPage(pIdx)}
+                              className="h-1.5 rounded-full transition-all"
+                              style={{
+                                width: currentPage === pIdx ? 16 : 6,
+                                backgroundColor:
+                                  currentPage === pIdx ? accentHex : 'rgba(255,255,255,0.35)',
+                              }}
+                              aria-label={`Page ${pIdx + 1}`}
+                            />
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="flex justify-center">
+                        <button
+                          type="button"
+                          onClick={() => setDrawerOpen(true)}
+                          className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-black/45 border border-white/15 text-[11px] text-white/90 hover:bg-black/65 active:scale-95 transition-all"
+                        >
+                          <ChevronUp className="w-3 h-3" style={{ color: accentHex }} />
+                          Apps
+                        </button>
+                      </div>
+
+                      {prefs.dockEnabled && (
+                        <div
+                          className="grid gap-1 px-1.5 py-2 rounded-2xl bg-black/45 border border-white/15 backdrop-blur-md"
+                          style={{ gridTemplateColumns: `repeat(${prefs.homeCols}, minmax(0, 1fr))` }}
+                        >
+                          {Array.from({ length: prefs.homeCols }).map((_, cIdx) => {
+                            const dockItem = prefs.homeItems.find((i) => i.isDock && i.col === cIdx);
+                            return (
+                              <div
+                                key={`dock-${cIdx}`}
+                                onClick={() => dockItem && setLaunchToast(`Opened ${dockItem.label}`)}
+                                onContextMenu={(e) => {
+                                  e.preventDefault();
+                                  if (dockItem) setContextHomeItem(dockItem);
+                                  else setEmptyMenuOpen(true);
+                                }}
+                                className="h-11 flex items-center justify-center cursor-pointer active:scale-90 transition-transform"
+                              >
+                                {dockItem && (
+                                  <div className="relative">
+                                    <AppIconTile
+                                      packageName={dockItem.packageName}
+                                      monogram={dockItem.iconKey}
+                                      accentHex={dockItem.customTint || '#3B82F6'}
+                                      shapeClass={shapeClass}
+                                      sizeClass="w-10 h-10"
+                                    />
+                                    {prefs.notificationBadgesEnabled &&
+                                      dockItem.packageName === 'com.google.android.apps.messaging' && (
+                                        <span
+                                          className="absolute -top-0.5 -right-0.5 w-3 h-3 rounded-full border border-black"
+                                          style={{ backgroundColor: accentHex }}
+                                        />
+                                      )}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}
@@ -982,6 +1076,82 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                           Remove
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Empty Space Long-Press Options */}
+                {emptyMenuOpen && (
+                  <div
+                    onClick={() => setEmptyMenuOpen(false)}
+                    className="absolute inset-0 z-30 bg-black/65 backdrop-blur-sm flex items-end"
+                  >
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="w-full rounded-t-[26px] bg-[#16161B] border-t border-white/15 p-5 space-y-3"
+                    >
+                      <div className="w-9 h-1 rounded-full bg-white/20 mx-auto" />
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <p className="text-sm font-bold text-white">Home Options</p>
+                          <p className="text-[11px] text-neutral-400">
+                            Page {currentPage + 1} of {prefs.homePageCount}
+                            {currentPage === prefs.defaultHomePage ? ' · Default' : ''}
+                          </p>
+                        </div>
+                        {currentPage !== prefs.defaultHomePage && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPrefs((p) => ({ ...p, defaultHomePage: currentPage }));
+                              setEmptyMenuOpen(false);
+                              setLaunchToast(`Page ${currentPage + 1} set as default`);
+                            }}
+                            className="px-2.5 py-1 rounded-full bg-white/10 text-[11px] font-semibold"
+                            style={{ color: accentHex }}
+                          >
+                            Set Default
+                          </button>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-3 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEmptyMenuOpen(false);
+                            setWallpaper(wallpaper === 'alpine' ? 'concrete' : wallpaper === 'concrete' ? 'oled' : 'alpine');
+                            setLaunchToast('Switched wallpaper');
+                          }}
+                          className="py-2.5 rounded-xl bg-white/[0.07] text-[11px] font-medium text-white"
+                        >
+                          Wallpaper
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEmptyMenuOpen(false);
+                            setPrefs((p) => ({
+                              ...p,
+                              homePageCount: Math.min(5, p.homePageCount + 1),
+                            }));
+                            setLaunchToast('Added Home page');
+                          }}
+                          className="py-2.5 rounded-xl bg-white/[0.07] text-[11px] font-medium text-white"
+                        >
+                          Add Page
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEmptyMenuOpen(false);
+                            setSettingsRoute('launcher');
+                            setScreen('settings');
+                          }}
+                          className="py-2.5 rounded-xl bg-white/[0.07] text-[11px] font-medium text-white"
+                        >
+                          Home Settings
                         </button>
                       </div>
                     </div>
@@ -1279,32 +1449,85 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                   )}
 
                   {settingsRoute === 'launcher' && (
-                    <div className="rounded-[20px] bg-[#141418] border border-white/10 p-4 space-y-3">
-                      <p className="text-xs font-semibold text-white">Default Home App</p>
-                      <p className="text-[11px] text-neutral-400 leading-relaxed">
-                        {prefs.isDefaultLauncher
-                          ? 'Fluix is active as your default Home app. Added apps and pinned shortcuts automatically fill the top-leftmost open spot on your 5×6 Home grid.'
-                          : 'Set Fluix as your default Home app so Android enables shortcut & icon-changer pinning.'}
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setPrefs((p) => ({ ...p, isDefaultLauncher: !p.isDefaultLauncher }))
-                        }
-                        className="w-full py-2.5 rounded-full text-xs font-semibold text-black active:scale-95 transition-transform"
-                        style={{ backgroundColor: prefs.isDefaultLauncher ? accentHex : '#E4E4E7' }}
-                      >
-                        {prefs.isDefaultLauncher ? 'Default launcher: Fluix (toggle)' : 'Set as default launcher'}
-                      </button>
-                      {prefs.isDefaultLauncher && (
+                    <div className="space-y-2.5">
+                      <div className="rounded-[20px] bg-[#141418] border border-white/10 p-4 space-y-3">
+                        <p className="text-xs font-semibold text-white">Default Home App</p>
+                        <p className="text-[11px] text-neutral-400 leading-relaxed">
+                          {prefs.isDefaultLauncher
+                            ? `Fluix is active as your default Home app (${prefs.homeCols}×${prefs.homeRows} grid, ${prefs.homePageCount} pages).`
+                            : 'Set Fluix as your default Home app so Android enables shortcut & icon-changer pinning.'}
+                        </p>
                         <button
                           type="button"
-                          onClick={() => setScreen('home')}
-                          className="w-full py-2 rounded-full border border-white/15 text-xs text-white hover:bg-white/10"
+                          onClick={() =>
+                            setPrefs((p) => ({ ...p, isDefaultLauncher: !p.isDefaultLauncher }))
+                          }
+                          className="w-full py-2.5 rounded-full text-xs font-semibold text-black active:scale-95 transition-transform"
+                          style={{ backgroundColor: prefs.isDefaultLauncher ? accentHex : '#E4E4E7' }}
                         >
-                          Go to Home screen
+                          {prefs.isDefaultLauncher ? 'Default launcher: Fluix (toggle)' : 'Set as default launcher'}
                         </button>
-                      )}
+                        {prefs.isDefaultLauncher && (
+                          <button
+                            type="button"
+                            onClick={() => setScreen('home')}
+                            className="w-full py-2 rounded-full border border-white/15 text-xs text-white hover:bg-white/10"
+                          >
+                            Go to Home screen
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="rounded-[20px] bg-[#141418] border border-white/10 p-4 space-y-2.5">
+                        <p className="text-xs font-semibold text-white">Grid, Dock &amp; Badges</p>
+                        <div className="flex gap-1.5">
+                          {[4, 5, 6].map((c) => (
+                            <button
+                              key={c}
+                              type="button"
+                              onClick={() => setPrefs((p) => ({ ...p, homeCols: c }))}
+                              className="flex-1 py-1.5 rounded-lg text-[11px] font-medium"
+                              style={{
+                                backgroundColor: prefs.homeCols === c ? accentHex : '#1E1E24',
+                                color: prefs.homeCols === c ? '#000' : '#E4E4E7',
+                              }}
+                            >
+                              {c} cols
+                            </button>
+                          ))}
+                        </div>
+                        <div className="flex items-center justify-between pt-1">
+                          <span className="text-[11px] text-neutral-200">Bottom Dock</span>
+                          <button
+                            type="button"
+                            onClick={() => setPrefs((p) => ({ ...p, dockEnabled: !p.dockEnabled }))}
+                            className={`px-2 py-0.5 rounded-md text-[11px] font-medium ${
+                              prefs.dockEnabled ? 'bg-white text-black' : 'bg-neutral-800 text-neutral-400'
+                            }`}
+                          >
+                            {prefs.dockEnabled ? 'On' : 'Off'}
+                          </button>
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] text-neutral-200">Notification Dots</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPrefs((p) => ({
+                                ...p,
+                                notificationBadgesEnabled: !p.notificationBadgesEnabled,
+                              }))
+                            }
+                            className={`px-2 py-0.5 rounded-md text-[11px] font-medium ${
+                              prefs.notificationBadgesEnabled
+                                ? 'bg-white text-black'
+                                : 'bg-neutral-800 text-neutral-400'
+                            }`}
+                          >
+                            {prefs.notificationBadgesEnabled ? 'On' : 'Off'}
+                          </button>
+                        </div>
+                      </div>
                     </div>
                   )}
 

@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.Color
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
+import java.util.UUID
 
 const val HOME_GRID_COLS = 5
 const val HOME_GRID_ROWS = 6
@@ -33,6 +34,26 @@ enum class IconShape(val key: String, val label: String) {
     }
 }
 
+enum class SwipeDownAction(val key: String, val label: String) {
+    NOTIFICATIONS("notifications", "Notifications"),
+    SEARCH("search", "Search");
+
+    companion object {
+        fun fromKey(key: String?): SwipeDownAction =
+            entries.firstOrNull { it.key == key } ?: NOTIFICATIONS
+    }
+}
+
+enum class DrawerGrouping(val key: String, val label: String) {
+    ALPHABETICAL("alpha", "A–Z"),
+    CATEGORIES("categories", "Categories");
+
+    companion object {
+        fun fromKey(key: String?): DrawerGrouping =
+            entries.firstOrNull { it.key == key } ?: ALPHABETICAL
+    }
+}
+
 enum class TimeBucket(val key: String) {
     NIGHT("night"),
     MORNING("morning"),
@@ -55,11 +76,46 @@ enum class TimeBucket(val key: String) {
 enum class HomeItemType(val key: String) {
     APP("app"),
     SHORTCUT("shortcut"),
-    WIDGET("widget");
+    WIDGET("widget"),
+    FOLDER("folder");
 
     companion object {
         fun fromKey(key: String?): HomeItemType =
             entries.firstOrNull { it.key == key } ?: SHORTCUT
+    }
+}
+
+data class HomeFolderChild(
+    val id: String,
+    val type: HomeItemType,
+    val packageName: String,
+    val componentName: String = "",
+    val shortcutId: String = "",
+    val label: String = ""
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("type", type.key)
+        put("packageName", packageName)
+        put("componentName", componentName)
+        put("shortcutId", shortcutId)
+        put("label", label)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): HomeFolderChild? {
+            val id = obj.optString("id", "")
+            val pkg = obj.optString("packageName", "")
+            if (id.isBlank() || pkg.isBlank()) return null
+            return HomeFolderChild(
+                id = id,
+                type = HomeItemType.fromKey(obj.optString("type")),
+                packageName = pkg,
+                componentName = obj.optString("componentName", ""),
+                shortcutId = obj.optString("shortcutId", ""),
+                label = obj.optString("label", "")
+            )
+        }
     }
 }
 
@@ -71,8 +127,13 @@ data class HomeItem(
     val shortcutId: String = "",
     val appWidgetId: Int = -1,
     val label: String = "",
+    val page: Int = 0,
     val row: Int = 0,
-    val col: Int = 0
+    val col: Int = 0,
+    val colSpan: Int = 1,
+    val rowSpan: Int = 1,
+    val isDock: Boolean = false,
+    val children: List<HomeFolderChild> = emptyList()
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
@@ -82,8 +143,17 @@ data class HomeItem(
         put("shortcutId", shortcutId)
         put("appWidgetId", appWidgetId)
         put("label", label)
+        put("page", page)
         put("row", row)
         put("col", col)
+        put("colSpan", colSpan)
+        put("rowSpan", rowSpan)
+        put("isDock", isDock)
+        if (children.isNotEmpty()) {
+            val arr = JSONArray()
+            children.forEach { arr.put(it.toJson()) }
+            put("children", arr)
+        }
     }
 
     companion object {
@@ -91,6 +161,13 @@ data class HomeItem(
             val id = obj.optString("id", "")
             val pkg = obj.optString("packageName", "")
             if (id.isBlank() || pkg.isBlank()) return null
+            val childList = mutableListOf<HomeFolderChild>()
+            val childArr = obj.optJSONArray("children")
+            if (childArr != null) {
+                for (i in 0 until childArr.length()) {
+                    HomeFolderChild.fromJson(childArr.getJSONObject(i))?.let(childList::add)
+                }
+            }
             return HomeItem(
                 id = id,
                 type = HomeItemType.fromKey(obj.optString("type")),
@@ -99,8 +176,13 @@ data class HomeItem(
                 shortcutId = obj.optString("shortcutId", ""),
                 appWidgetId = obj.optInt("appWidgetId", -1),
                 label = obj.optString("label", ""),
+                page = obj.optInt("page", 0).coerceAtLeast(0),
                 row = obj.optInt("row", 0).coerceAtLeast(0),
-                col = obj.optInt("col", 0).coerceIn(0, HOME_GRID_COLS - 1)
+                col = obj.optInt("col", 0).coerceAtLeast(0),
+                colSpan = obj.optInt("colSpan", 1).coerceIn(1, 6),
+                rowSpan = obj.optInt("rowSpan", 1).coerceIn(1, 7),
+                isDock = obj.optBoolean("isDock", false),
+                children = childList
             )
         }
     }
@@ -116,12 +198,12 @@ data class PinnedEntry(
         fun decode(raw: String): PinnedEntry? {
             val idx = raw.indexOf('\u0001')
             if (idx <= 0) return null
-            val pkg = raw.substring(0, idx)
-            val id = raw.substring(idx + 1)
-            return PinnedEntry(pkg, id)
+            return PinnedEntry(raw.substring(0, idx), raw.substring(idx + 1))
         }
     }
 }
+
+data class GridSlotTarget(val page: Int, val row: Int, val col: Int)
 
 class Prefs(context: Context) {
     private val sp: SharedPreferences =
@@ -134,6 +216,42 @@ class Prefs(context: Context) {
     var shortcutPinningEnabled: Boolean
         get() = sp.getBoolean("shortcut_pinning_enabled", true)
         set(v) = sp.edit().putBoolean("shortcut_pinning_enabled", v).apply()
+
+    var homeCols: Int
+        get() = sp.getInt("home_cols", HOME_GRID_COLS).coerceIn(4, 6)
+        set(v) = sp.edit().putInt("home_cols", v.coerceIn(4, 6)).apply()
+
+    var homeRows: Int
+        get() = sp.getInt("home_rows", HOME_GRID_ROWS).coerceIn(5, 7)
+        set(v) = sp.edit().putInt("home_rows", v.coerceIn(5, 7)).apply()
+
+    var homePageCount: Int
+        get() = sp.getInt("home_page_count", 1).coerceIn(1, 5)
+        set(v) = sp.edit().putInt("home_page_count", v.coerceIn(1, 5)).apply()
+
+    var defaultHomePage: Int
+        get() = sp.getInt("default_home_page", 0).coerceIn(0, (homePageCount - 1).coerceAtLeast(0))
+        set(v) = sp.edit().putInt("default_home_page", v.coerceIn(0, (homePageCount - 1).coerceAtLeast(0))).apply()
+
+    var dockEnabled: Boolean
+        get() = sp.getBoolean("dock_enabled", true)
+        set(v) = sp.edit().putBoolean("dock_enabled", v).apply()
+
+    var notificationBadgesEnabled: Boolean
+        get() = sp.getBoolean("notification_badges_enabled", true)
+        set(v) = sp.edit().putBoolean("notification_badges_enabled", v).apply()
+
+    var contactsSearchEnabled: Boolean
+        get() = sp.getBoolean("contacts_search_enabled", true)
+        set(v) = sp.edit().putBoolean("contacts_search_enabled", v).apply()
+
+    var swipeDownAction: SwipeDownAction
+        get() = SwipeDownAction.fromKey(sp.getString("swipe_down_action", SwipeDownAction.NOTIFICATIONS.key))
+        set(v) = sp.edit().putString("swipe_down_action", v.key).apply()
+
+    var drawerGrouping: DrawerGrouping
+        get() = DrawerGrouping.fromKey(sp.getString("drawer_grouping", DrawerGrouping.ALPHABETICAL.key))
+        set(v) = sp.edit().putString("drawer_grouping", v.key).apply()
 
     var animStyle: AnimStyle
         get() = AnimStyle.fromKey(sp.getString("anim_style", AnimStyle.FLUID.key))
@@ -176,14 +294,14 @@ class Prefs(context: Context) {
         return Color.hsl(accentHue, accentSaturation, 0.60f)
     }
 
+    // ---- Private & Hidden Packages ----
+
     fun privatePackages(): Set<String> =
         sp.getStringSet("private_packages", emptySet())?.toSet() ?: emptySet()
 
     fun togglePrivate(packageName: String) {
         val next = privatePackages().toMutableSet()
-        if (!next.add(packageName)) {
-            next.remove(packageName)
-        }
+        if (!next.add(packageName)) next.remove(packageName)
         sp.edit().putStringSet("private_packages", next).apply()
     }
 
@@ -191,7 +309,20 @@ class Prefs(context: Context) {
         sp.edit().putStringSet("private_packages", emptySet()).apply()
     }
 
-    // ---- Home Grid Items (Apps, Shortcuts, 1x1 Widgets) with Top-Leftmost Placement ----
+    fun hiddenPackages(): Set<String> =
+        sp.getStringSet("hidden_packages", emptySet())?.toSet() ?: emptySet()
+
+    fun toggleHidden(packageName: String) {
+        val next = hiddenPackages().toMutableSet()
+        if (!next.add(packageName)) next.remove(packageName)
+        sp.edit().putStringSet("hidden_packages", next).apply()
+    }
+
+    fun clearHidden() {
+        sp.edit().putStringSet("hidden_packages", emptySet()).apply()
+    }
+
+    // ---- Home Grid Items, Folders, Widgets, Multi-Page & Dock ----
 
     fun homeItems(): List<HomeItem> {
         val raw = sp.getString("home_items_json", null)
@@ -203,22 +334,22 @@ class Prefs(context: Context) {
                     HomeItem.fromJson(arr.getJSONObject(i))?.let(out::add)
                 }
             }
-            return out.sortedWith(compareBy({ it.row }, { it.col }))
+            return out.sortedWith(compareBy({ it.isDock }, { it.page }, { it.row }, { it.col }))
         }
-        // Migrate legacy pinned_shortcuts_json once if present
         val legacy = pinnedShortcuts()
         if (legacy.isEmpty()) return emptyList()
         val migrated = mutableListOf<HomeItem>()
         for (pin in legacy) {
-            val (r, c) = findTopLeftAvailableSlot(migrated)
+            val slot = findTopLeftAvailableSlot(migrated, preferredPage = 0)
             migrated += HomeItem(
                 id = "shortcut:${pin.encode()}",
                 type = HomeItemType.SHORTCUT,
                 packageName = pin.packageName,
                 shortcutId = pin.shortcutId,
                 label = pin.shortcutId,
-                row = r,
-                col = c
+                page = slot.page,
+                row = slot.row,
+                col = slot.col
             )
         }
         saveHomeItems(migrated)
@@ -226,30 +357,117 @@ class Prefs(context: Context) {
     }
 
     private fun saveHomeItems(items: List<HomeItem>) {
+        val maxItemPage = items.filterNot { it.isDock }.maxOfOrNull { it.page } ?: 0
+        if (maxItemPage + 1 > homePageCount) {
+            homePageCount = (maxItemPage + 1).coerceAtMost(5)
+        }
         val arr = JSONArray()
         items.forEach { arr.put(it.toJson()) }
         sp.edit().putString("home_items_json", arr.toString()).apply()
     }
 
-    fun findTopLeftAvailableSlot(items: List<HomeItem>): Pair<Int, Int> {
-        val occupied = items.map { it.row to it.col }.toSet()
-        for (r in 0 until HOME_GRID_ROWS) {
-            for (c in 0 until HOME_GRID_COLS) {
-                if ((r to c) !in occupied) return r to c
+    private fun rectsOverlap(
+        r1: Int, c1: Int, rs1: Int, cs1: Int,
+        r2: Int, c2: Int, rs2: Int, cs2: Int
+    ): Boolean {
+        return r1 < r2 + rs2 && r1 + rs1 > r2 && c1 < c2 + cs2 && c1 + cs1 > c2
+    }
+
+    private fun canFitOnPage(
+        items: List<HomeItem>,
+        page: Int,
+        row: Int,
+        col: Int,
+        colSpan: Int,
+        rowSpan: Int,
+        ignoreItemId: String? = null
+    ): Boolean {
+        val cols = homeCols
+        val rows = homeRows
+        if (row < 0 || col < 0 || row + rowSpan > rows || col + colSpan > cols) return false
+        return items.none { other ->
+            !other.isDock &&
+                other.page == page &&
+                other.id != ignoreItemId &&
+                rectsOverlap(row, col, rowSpan, colSpan, other.row, other.col, other.rowSpan, other.colSpan)
+        }
+    }
+
+    fun findTopLeftAvailableSlot(
+        items: List<HomeItem>,
+        preferredPage: Int = defaultHomePage,
+        colSpan: Int = 1,
+        rowSpan: Int = 1
+    ): GridSlotTarget {
+        val cols = homeCols
+        val rows = homeRows
+        val safeColSpan = colSpan.coerceIn(1, cols)
+        val safeRowSpan = rowSpan.coerceIn(1, rows)
+        val totalPages = homePageCount
+        val pageOrder = (listOf(preferredPage.coerceIn(0, totalPages - 1)) + (0 until totalPages).toList()).distinct()
+
+        for (p in pageOrder) {
+            for (r in 0..rows - safeRowSpan) {
+                for (c in 0..cols - safeColSpan) {
+                    if (canFitOnPage(items, p, r, c, safeColSpan, safeRowSpan)) {
+                        return GridSlotTarget(p, r, c)
+                    }
+                }
             }
         }
-        val nextRow = (items.maxOfOrNull { it.row } ?: (HOME_GRID_ROWS - 1)) + 1
-        return nextRow to 0
+        val nextPage = totalPages.coerceAtMost(4)
+        return GridSlotTarget(nextPage, 0, 0)
+    }
+
+    fun findFirstDockSlot(items: List<HomeItem>): Int {
+        val occupied = items.filter { it.isDock }.map { it.col }.toSet()
+        for (c in 0 until homeCols) {
+            if (c !in occupied) return c
+        }
+        return -1
     }
 
     fun hasHomeApp(componentName: String): Boolean =
         homeItems().any { it.type == HomeItemType.APP && it.componentName == componentName }
 
-    fun addHomeApp(packageName: String, componentName: String, label: String): Boolean {
+    fun addHomeApp(
+        packageName: String,
+        componentName: String,
+        label: String,
+        page: Int = defaultHomePage,
+        row: Int? = null,
+        col: Int? = null,
+        toDock: Boolean = false
+    ): Boolean {
         val current = homeItems().toMutableList()
         val itemId = "app:$componentName"
         if (current.any { it.id == itemId }) return false
-        val (r, c) = findTopLeftAvailableSlot(current)
+
+        if (toDock) {
+            val dockCol = col?.coerceIn(0, homeCols - 1) ?: findFirstDockSlot(current)
+            if (dockCol < 0 || current.any { it.isDock && it.col == dockCol }) return false
+            current.add(
+                HomeItem(
+                    id = itemId,
+                    type = HomeItemType.APP,
+                    packageName = packageName,
+                    componentName = componentName,
+                    label = label,
+                    page = 0,
+                    row = 0,
+                    col = dockCol,
+                    isDock = true
+                )
+            )
+            saveHomeItems(current)
+            return true
+        }
+
+        val slot = if (row != null && col != null && canFitOnPage(current, page, row, col, 1, 1)) {
+            GridSlotTarget(page, row, col)
+        } else {
+            findTopLeftAvailableSlot(current, preferredPage = page)
+        }
         current.add(
             HomeItem(
                 id = itemId,
@@ -257,19 +475,25 @@ class Prefs(context: Context) {
                 packageName = packageName,
                 componentName = componentName,
                 label = label,
-                row = r,
-                col = c
+                page = slot.page,
+                row = slot.row,
+                col = slot.col
             )
         )
         saveHomeItems(current)
         return true
     }
 
-    fun addHomeShortcut(packageName: String, shortcutId: String, label: String): Boolean {
+    fun addHomeShortcut(
+        packageName: String,
+        shortcutId: String,
+        label: String,
+        preferredPage: Int = defaultHomePage
+    ): Boolean {
         val current = homeItems().toMutableList()
         val itemId = "shortcut:$packageName\u0001$shortcutId"
         if (current.any { it.id == itemId }) return false
-        val (r, c) = findTopLeftAvailableSlot(current)
+        val slot = findTopLeftAvailableSlot(current, preferredPage = preferredPage)
         current.add(
             HomeItem(
                 id = itemId,
@@ -277,8 +501,9 @@ class Prefs(context: Context) {
                 packageName = packageName,
                 shortcutId = shortcutId,
                 label = label,
-                row = r,
-                col = c
+                page = slot.page,
+                row = slot.row,
+                col = slot.col
             )
         )
         saveHomeItems(current)
@@ -286,11 +511,30 @@ class Prefs(context: Context) {
         return true
     }
 
-    fun addHomeWidget(appWidgetId: Int, packageName: String, label: String) {
+    fun addHomeWidget(
+        appWidgetId: Int,
+        packageName: String,
+        label: String,
+        preferredPage: Int = defaultHomePage,
+        colSpan: Int = 2,
+        rowSpan: Int = 2,
+        explicitRow: Int? = null,
+        explicitCol: Int? = null
+    ) {
         val current = homeItems().toMutableList()
         val itemId = "widget:$appWidgetId"
         if (current.any { it.id == itemId }) return
-        val (r, c) = findTopLeftAvailableSlot(current)
+        val safeColSpan = colSpan.coerceIn(1, homeCols)
+        val safeRowSpan = rowSpan.coerceIn(1, homeRows)
+        val slot = if (
+            explicitRow != null &&
+            explicitCol != null &&
+            canFitOnPage(current, preferredPage, explicitRow, explicitCol, safeColSpan, safeRowSpan)
+        ) {
+            GridSlotTarget(preferredPage, explicitRow, explicitCol)
+        } else {
+            findTopLeftAvailableSlot(current, preferredPage = preferredPage, colSpan = safeColSpan, rowSpan = safeRowSpan)
+        }
         current.add(
             HomeItem(
                 id = itemId,
@@ -298,27 +542,229 @@ class Prefs(context: Context) {
                 packageName = packageName,
                 appWidgetId = appWidgetId,
                 label = label,
-                row = r,
-                col = c
+                page = slot.page,
+                row = slot.row,
+                col = slot.col,
+                colSpan = safeColSpan,
+                rowSpan = safeRowSpan
             )
         )
         saveHomeItems(current)
     }
 
-    fun moveHomeItem(itemId: String, targetRow: Int, targetCol: Int) {
+    fun createFolder(
+        name: String,
+        children: List<HomeFolderChild>,
+        preferredPage: Int = defaultHomePage,
+        explicitRow: Int? = null,
+        explicitCol: Int? = null,
+        toDock: Boolean = false
+    ): HomeItem {
+        val current = homeItems().toMutableList()
+        val folderId = "folder:${UUID.randomUUID().toString().take(8)}"
+        val folder = if (toDock) {
+            val dockCol = explicitCol?.coerceIn(0, homeCols - 1) ?: findFirstDockSlot(current).coerceAtLeast(0)
+            HomeItem(
+                id = folderId,
+                type = HomeItemType.FOLDER,
+                packageName = "folder",
+                label = name.ifBlank { "Folder" },
+                page = 0,
+                row = 0,
+                col = dockCol,
+                isDock = true,
+                children = children
+            )
+        } else {
+            val slot = if (explicitRow != null && explicitCol != null && canFitOnPage(current, preferredPage, explicitRow, explicitCol, 1, 1)) {
+                GridSlotTarget(preferredPage, explicitRow, explicitCol)
+            } else {
+                findTopLeftAvailableSlot(current, preferredPage = preferredPage)
+            }
+            HomeItem(
+                id = folderId,
+                type = HomeItemType.FOLDER,
+                packageName = "folder",
+                label = name.ifBlank { "Folder" },
+                page = slot.page,
+                row = slot.row,
+                col = slot.col,
+                children = children
+            )
+        }
+        current.add(folder)
+        saveHomeItems(current)
+        return folder
+    }
+
+    fun mergeItemsIntoFolder(sourceItemId: String, targetItemId: String): Boolean {
+        if (sourceItemId == targetItemId) return false
+        val current = homeItems().toMutableList()
+        val source = current.firstOrNull { it.id == sourceItemId } ?: return false
+        val target = current.firstOrNull { it.id == targetItemId } ?: return false
+        if (source.type != HomeItemType.APP && source.type != HomeItemType.SHORTCUT) return false
+
+        val sourceChild = HomeFolderChild(
+            id = source.id,
+            type = source.type,
+            packageName = source.packageName,
+            componentName = source.componentName,
+            shortcutId = source.shortcutId,
+            label = source.label
+        )
+
+        if (target.type == HomeItemType.FOLDER) {
+            val nextChildren = (target.children + sourceChild).distinctBy { it.id }
+            val updated = current.filterNot { it.id == source.id }.map {
+                if (it.id == target.id) it.copy(children = nextChildren) else it
+            }
+            saveHomeItems(updated)
+            return true
+        }
+
+        if (target.type == HomeItemType.APP || target.type == HomeItemType.SHORTCUT) {
+            val targetChild = HomeFolderChild(
+                id = target.id,
+                type = target.type,
+                packageName = target.packageName,
+                componentName = target.componentName,
+                shortcutId = target.shortcutId,
+                label = target.label
+            )
+            val newFolder = HomeItem(
+                id = "folder:${UUID.randomUUID().toString().take(8)}",
+                type = HomeItemType.FOLDER,
+                packageName = "folder",
+                label = "Folder",
+                page = target.page,
+                row = target.row,
+                col = target.col,
+                isDock = target.isDock,
+                children = listOf(targetChild, sourceChild)
+            )
+            val updated = current.filterNot { it.id == source.id || it.id == target.id } + newFolder
+            saveHomeItems(updated)
+            return true
+        }
+        return false
+    }
+
+    fun addChildToFolder(folderId: String, child: HomeFolderChild) {
+        val current = homeItems().map { item ->
+            if (item.id == folderId && item.type == HomeItemType.FOLDER) {
+                item.copy(children = (item.children + child).distinctBy { it.id })
+            } else {
+                item
+            }
+        }
+        saveHomeItems(current)
+    }
+
+    fun removeChildFromFolder(folderId: String, childId: String) {
+        val updated = homeItems().mapNotNull { item ->
+            if (item.id == folderId && item.type == HomeItemType.FOLDER) {
+                val nextChildren = item.children.filterNot { it.id == childId }
+                if (nextChildren.isEmpty()) null else item.copy(children = nextChildren)
+            } else {
+                item
+            }
+        }
+        saveHomeItems(updated)
+    }
+
+    fun renameFolder(folderId: String, newName: String) {
+        val clean = newName.trim().ifBlank { "Folder" }
+        val updated = homeItems().map { item ->
+            if (item.id == folderId && item.type == HomeItemType.FOLDER) item.copy(label = clean) else item
+        }
+        saveHomeItems(updated)
+    }
+
+    fun resizeHomeItem(itemId: String, newColSpan: Int, newRowSpan: Int): Boolean {
+        val current = homeItems().toMutableList()
+        val idx = current.indexOfFirst { it.id == itemId }
+        if (idx < 0) return false
+        val item = current[idx]
+        if (item.isDock) return false
+        val maxColSpan = if (item.type == HomeItemType.FOLDER) 3.coerceAtMost(homeCols) else homeCols
+        val maxRowSpan = if (item.type == HomeItemType.FOLDER) 3.coerceAtMost(homeRows) else homeRows
+        val safeColSpan = newColSpan.coerceIn(1, maxColSpan)
+        val safeRowSpan = newRowSpan.coerceIn(1, maxRowSpan)
+
+        // Clamp origin so resized span fits inside grid
+        val clampedCol = item.col.coerceIn(0, (homeCols - safeColSpan).coerceAtLeast(0))
+        val clampedRow = item.row.coerceIn(0, (homeRows - safeRowSpan).coerceAtLeast(0))
+        if (!canFitOnPage(current, item.page, clampedRow, clampedCol, safeColSpan, safeRowSpan, ignoreItemId = item.id)) {
+            return false
+        }
+        current[idx] = item.copy(row = clampedRow, col = clampedCol, colSpan = safeColSpan, rowSpan = safeRowSpan)
+        saveHomeItems(current)
+        return true
+    }
+
+    fun moveHomeItem(
+        itemId: String,
+        targetPage: Int,
+        targetRow: Int,
+        targetCol: Int,
+        toDock: Boolean = false
+    ) {
         val current = homeItems().toMutableList()
         val idx = current.indexOfFirst { it.id == itemId }
         if (idx < 0) return
-        val safeRow = targetRow.coerceIn(0, HOME_GRID_ROWS - 1)
-        val safeCol = targetCol.coerceIn(0, HOME_GRID_COLS - 1)
-        val occupantIdx = current.indexOfFirst { it.row == safeRow && it.col == safeCol && it.id != itemId }
         val moving = current[idx]
-        if (occupantIdx >= 0) {
-            val occupant = current[occupantIdx]
-            current[occupantIdx] = occupant.copy(row = moving.row, col = moving.col)
+
+        if (toDock) {
+            if (moving.type == HomeItemType.WIDGET || moving.colSpan > 1 || moving.rowSpan > 1) return
+            val safeCol = targetCol.coerceIn(0, homeCols - 1)
+            val occupantIdx = current.indexOfFirst { it.isDock && it.col == safeCol && it.id != itemId }
+            if (occupantIdx >= 0) {
+                val occ = current[occupantIdx]
+                current[occupantIdx] = occ.copy(
+                    page = moving.page,
+                    row = moving.row,
+                    col = moving.col,
+                    isDock = moving.isDock
+                )
+            }
+            current[idx] = moving.copy(page = 0, row = 0, col = safeCol, isDock = true)
+            saveHomeItems(current)
+            return
         }
-        current[idx] = moving.copy(row = safeRow, col = safeCol)
-        saveHomeItems(current)
+
+        val safePage = targetPage.coerceIn(0, (homePageCount - 1).coerceAtLeast(0))
+        val safeRow = targetRow.coerceIn(0, (homeRows - moving.rowSpan).coerceAtLeast(0))
+        val safeCol = targetCol.coerceIn(0, (homeCols - moving.colSpan).coerceAtLeast(0))
+
+        if (moving.colSpan == 1 && moving.rowSpan == 1) {
+            val occupantIdx = current.indexOfFirst {
+                !it.isDock &&
+                    it.page == safePage &&
+                    it.id != itemId &&
+                    rectsOverlap(safeRow, safeCol, 1, 1, it.row, it.col, it.rowSpan, it.colSpan)
+            }
+            if (occupantIdx >= 0) {
+                val occ = current[occupantIdx]
+                if (occ.colSpan == 1 && occ.rowSpan == 1) {
+                    current[occupantIdx] = occ.copy(
+                        page = moving.page,
+                        row = moving.row,
+                        col = moving.col,
+                        isDock = moving.isDock
+                    )
+                } else {
+                    return
+                }
+            }
+            current[idx] = moving.copy(page = safePage, row = safeRow, col = safeCol, isDock = false)
+            saveHomeItems(current)
+            return
+        }
+
+        if (canFitOnPage(current, safePage, safeRow, safeCol, moving.colSpan, moving.rowSpan, ignoreItemId = moving.id)) {
+            current[idx] = moving.copy(page = safePage, row = safeRow, col = safeCol, isDock = false)
+            saveHomeItems(current)
+        }
     }
 
     fun removeHomeItem(itemId: String) {
@@ -335,6 +781,32 @@ class Prefs(context: Context) {
         saveHomeItems(emptyList())
         savePins(emptyList())
     }
+
+    fun addHomePage(): Int {
+        val nextCount = (homePageCount + 1).coerceAtMost(5)
+        homePageCount = nextCount
+        return nextCount - 1
+    }
+
+    fun removeHomePage(pageIndex: Int) {
+        if (homePageCount <= 1) return
+        val current = homeItems()
+        val nextItems = current.mapNotNull { item ->
+            when {
+                item.isDock -> item
+                item.page == pageIndex -> null
+                item.page > pageIndex -> item.copy(page = item.page - 1)
+                else -> item
+            }
+        }
+        homePageCount = (homePageCount - 1).coerceAtLeast(1)
+        if (defaultHomePage >= homePageCount) {
+            defaultHomePage = homePageCount - 1
+        }
+        saveHomeItems(nextItems)
+    }
+
+    // ---- Legacy Pinned Shortcuts ----
 
     fun pinnedShortcuts(): List<PinnedEntry> {
         val raw = sp.getString("pinned_shortcuts_json", "[]") ?: "[]"
@@ -370,18 +842,46 @@ class Prefs(context: Context) {
         sp.edit().putString("pinned_shortcuts_json", arr.toString()).apply()
     }
 
+    // ---- Usage & Recent Apps ----
+
     fun recordLaunch(packageName: String, bucket: TimeBucket = TimeBucket.current()) {
         val root = loadUsageJson()
         val bucketObj = root.optJSONObject(bucket.key) ?: JSONObject()
         val next = bucketObj.optInt(packageName, 0) + 1
         bucketObj.put(packageName, next)
         root.put(bucket.key, bucketObj)
-        sp.edit().putString("usage_counts_json", root.toString()).apply()
+
+        val recents = recentPackages().toMutableList()
+        recents.remove(packageName)
+        recents.add(0, packageName)
+        val arr = JSONArray()
+        recents.take(15).forEach { arr.put(it) }
+
+        sp.edit()
+            .putString("usage_counts_json", root.toString())
+            .putString("recent_packages_json", arr.toString())
+            .apply()
+    }
+
+    fun recentPackages(): List<String> {
+        val raw = sp.getString("recent_packages_json", "[]") ?: "[]"
+        val out = mutableListOf<String>()
+        runCatching {
+            val arr = JSONArray(raw)
+            for (i in 0 until arr.length()) {
+                out += arr.getString(i)
+            }
+        }
+        return out
+    }
+
+    fun clearRecentPackages() {
+        sp.edit().putString("recent_packages_json", "[]").apply()
     }
 
     fun topSuggestions(
         availablePackages: Set<String>,
-        limit: Int = 5,
+        limit: Int = homeCols,
         bucket: TimeBucket = TimeBucket.current()
     ): List<String> {
         val root = loadUsageJson()
@@ -405,6 +905,15 @@ class Prefs(context: Context) {
     fun exportJson(): String {
         val obj = JSONObject()
         obj.put("shortcutPinningEnabled", shortcutPinningEnabled)
+        obj.put("homeCols", homeCols)
+        obj.put("homeRows", homeRows)
+        obj.put("homePageCount", homePageCount)
+        obj.put("defaultHomePage", defaultHomePage)
+        obj.put("dockEnabled", dockEnabled)
+        obj.put("notificationBadgesEnabled", notificationBadgesEnabled)
+        obj.put("contactsSearchEnabled", contactsSearchEnabled)
+        obj.put("swipeDownAction", swipeDownAction.key)
+        obj.put("drawerGrouping", drawerGrouping.key)
         obj.put("animStyle", animStyle.key)
         obj.put("animIntensity", animIntensity.toDouble())
         obj.put("lightweightMode", lightweightMode)
@@ -414,6 +923,7 @@ class Prefs(context: Context) {
         obj.put("drawerBlur", drawerBlur)
         obj.put("iconShape", iconShape.key)
         obj.put("privatePackages", JSONArray(privatePackages().toList()))
+        obj.put("hiddenPackages", JSONArray(hiddenPackages().toList()))
         obj.put("pinnedShortcuts", JSONArray(pinnedShortcuts().map { it.encode() }))
         val homeArr = JSONArray()
         homeItems().forEach { homeArr.put(it.toJson()) }
@@ -423,9 +933,16 @@ class Prefs(context: Context) {
 
     fun importJson(raw: String): Boolean = runCatching {
         val obj = JSONObject(raw)
-        if (obj.has("shortcutPinningEnabled")) {
-            shortcutPinningEnabled = obj.getBoolean("shortcutPinningEnabled")
-        }
+        if (obj.has("shortcutPinningEnabled")) shortcutPinningEnabled = obj.getBoolean("shortcutPinningEnabled")
+        if (obj.has("homeCols")) homeCols = obj.getInt("homeCols")
+        if (obj.has("homeRows")) homeRows = obj.getInt("homeRows")
+        if (obj.has("homePageCount")) homePageCount = obj.getInt("homePageCount")
+        if (obj.has("defaultHomePage")) defaultHomePage = obj.getInt("defaultHomePage")
+        if (obj.has("dockEnabled")) dockEnabled = obj.getBoolean("dockEnabled")
+        if (obj.has("notificationBadgesEnabled")) notificationBadgesEnabled = obj.getBoolean("notificationBadgesEnabled")
+        if (obj.has("contactsSearchEnabled")) contactsSearchEnabled = obj.getBoolean("contactsSearchEnabled")
+        if (obj.has("swipeDownAction")) swipeDownAction = SwipeDownAction.fromKey(obj.getString("swipeDownAction"))
+        if (obj.has("drawerGrouping")) drawerGrouping = DrawerGrouping.fromKey(obj.getString("drawerGrouping"))
         if (obj.has("animStyle")) animStyle = AnimStyle.fromKey(obj.getString("animStyle"))
         if (obj.has("animIntensity")) animIntensity = obj.getDouble("animIntensity").toFloat()
         if (obj.has("lightweightMode")) lightweightMode = obj.getBoolean("lightweightMode")
@@ -439,6 +956,12 @@ class Prefs(context: Context) {
             val set = mutableSetOf<String>()
             for (i in 0 until arr.length()) set += arr.getString(i)
             sp.edit().putStringSet("private_packages", set).apply()
+        }
+        if (obj.has("hiddenPackages")) {
+            val arr = obj.getJSONArray("hiddenPackages")
+            val set = mutableSetOf<String>()
+            for (i in 0 until arr.length()) set += arr.getString(i)
+            sp.edit().putStringSet("hidden_packages", set).apply()
         }
         if (obj.has("pinnedShortcuts")) {
             val arr = obj.getJSONArray("pinnedShortcuts")

@@ -1,0 +1,458 @@
+package com.fluix.launcher
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProviderInfo
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.LauncherApps
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Build
+import android.os.Process
+import android.provider.ContactsContract
+import android.provider.Settings
+import android.widget.Toast
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Shape
+import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.toBitmap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+data class AppEntry(
+    val packageName: String,
+    val componentName: String,
+    val label: String,
+    val categoryName: String,
+    val icon: Bitmap
+)
+
+data class ContactEntry(
+    val id: String,
+    val name: String,
+    val phone: String
+)
+
+data class ShortcutOption(
+    val packageName: String,
+    val id: String,
+    val label: String,
+    val icon: Bitmap?
+)
+
+data class WidgetProviderEntry(
+    val providerInfo: AppWidgetProviderInfo,
+    val packageName: String,
+    val appLabel: String,
+    val widgetLabel: String,
+    val preview: Bitmap?,
+    val defaultColSpan: Int,
+    val defaultRowSpan: Int
+)
+
+fun shapeForIcon(shape: IconShape): Shape = when (shape) {
+    IconShape.CIRCLE -> CircleShape
+    IconShape.SQUIRCLE -> RoundedCornerShape(28)
+    IconShape.SQUARE -> RoundedCornerShape(6.dp)
+}
+
+fun resolveHomeItemBitmap(
+    item: HomeItem,
+    apps: List<AppEntry>,
+    shortcutIcons: Map<String, Bitmap>
+): Bitmap? {
+    return when (item.type) {
+        HomeItemType.APP ->
+            apps.firstOrNull { it.componentName == item.componentName }?.icon
+                ?: apps.firstOrNull { it.packageName == item.packageName }?.icon
+        HomeItemType.SHORTCUT ->
+            shortcutIcons[item.id]
+                ?: apps.firstOrNull { it.packageName == item.packageName }?.icon
+        HomeItemType.WIDGET ->
+            apps.firstOrNull { it.packageName == item.packageName }?.icon
+        HomeItemType.FOLDER -> null
+    }
+}
+
+fun resolveFolderChildBitmap(
+    child: HomeFolderChild,
+    apps: List<AppEntry>,
+    shortcutIcons: Map<String, Bitmap>
+): Bitmap? {
+    return when (child.type) {
+        HomeItemType.SHORTCUT ->
+            shortcutIcons[child.id]
+                ?: apps.firstOrNull { it.packageName == child.packageName }?.icon
+        else ->
+            apps.firstOrNull { it.componentName == child.componentName }?.icon
+                ?: apps.firstOrNull { it.packageName == child.packageName }?.icon
+    }
+}
+
+fun launchHomeItem(context: Context, prefs: Prefs, item: HomeItem) {
+    when (item.type) {
+        HomeItemType.APP -> {
+            if (item.packageName == context.packageName) {
+                context.startActivity(
+                    Intent(context, MainActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                )
+                return
+            }
+            val launched = runCatching {
+                val la = context.getSystemService(LauncherApps::class.java)
+                val cn = ComponentName.unflattenFromString(item.componentName)
+                if (la != null && cn != null) {
+                    la.startMainActivity(cn, Process.myUserHandle(), null, null)
+                    prefs.recordLaunch(item.packageName)
+                    true
+                } else {
+                    false
+                }
+            }.getOrDefault(false)
+            if (!launched) {
+                val fallback = context.packageManager.getLaunchIntentForPackage(item.packageName) ?: return
+                prefs.recordLaunch(item.packageName)
+                context.startActivity(fallback)
+            }
+        }
+        HomeItemType.SHORTCUT -> {
+            launchDeepShortcut(context, prefs, item.packageName, item.shortcutId)
+        }
+        HomeItemType.WIDGET -> {
+            val fallback = context.packageManager.getLaunchIntentForPackage(item.packageName) ?: return
+            prefs.recordLaunch(item.packageName)
+            context.startActivity(fallback)
+        }
+        HomeItemType.FOLDER -> Unit
+    }
+}
+
+fun launchFolderChild(context: Context, prefs: Prefs, child: HomeFolderChild) {
+    if (child.type == HomeItemType.SHORTCUT) {
+        launchDeepShortcut(context, prefs, child.packageName, child.shortcutId)
+        return
+    }
+    if (child.packageName == context.packageName) {
+        context.startActivity(
+            Intent(context, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        )
+        return
+    }
+    val launched = runCatching {
+        val la = context.getSystemService(LauncherApps::class.java)
+        val cn = ComponentName.unflattenFromString(child.componentName)
+        if (la != null && cn != null) {
+            la.startMainActivity(cn, Process.myUserHandle(), null, null)
+            prefs.recordLaunch(child.packageName)
+            true
+        } else {
+            false
+        }
+    }.getOrDefault(false)
+    if (!launched) {
+        val fallback = context.packageManager.getLaunchIntentForPackage(child.packageName) ?: return
+        prefs.recordLaunch(child.packageName)
+        context.startActivity(fallback)
+    }
+}
+
+fun launchDeepShortcut(context: Context, prefs: Prefs, packageName: String, shortcutId: String) {
+    val launched = runCatching {
+        val la = context.getSystemService(LauncherApps::class.java)
+        if (la != null) {
+            la.startShortcut(packageName, shortcutId, null, null, Process.myUserHandle())
+            prefs.recordLaunch(packageName)
+            true
+        } else {
+            false
+        }
+    }.getOrDefault(false)
+    if (!launched) {
+        val fallback = context.packageManager.getLaunchIntentForPackage(packageName) ?: return
+        prefs.recordLaunch(packageName)
+        context.startActivity(fallback)
+    }
+}
+
+fun launchApp(context: Context, prefs: Prefs, app: AppEntry) {
+    if (app.packageName == context.packageName) {
+        context.startActivity(
+            Intent(context, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        )
+        return
+    }
+    runCatching {
+        val la = context.getSystemService(LauncherApps::class.java)
+        val cn = ComponentName.unflattenFromString(app.componentName)
+        if (la != null && cn != null) {
+            la.startMainActivity(cn, Process.myUserHandle(), null, null)
+            prefs.recordLaunch(app.packageName)
+            return
+        }
+    }
+    val intent = context.packageManager.getLaunchIntentForPackage(app.packageName) ?: return
+    prefs.recordLaunch(app.packageName)
+    context.startActivity(intent)
+}
+
+fun openAppInfo(context: Context, packageName: String, showForceStopHint: Boolean = false) {
+    runCatching {
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.fromParts("package", packageName, null)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+        if (showForceStopHint) {
+            Toast.makeText(context, "Tap Force stop in App info", Toast.LENGTH_SHORT).show()
+        }
+    }
+}
+
+fun uninstallApp(context: Context, packageName: String) {
+    if (packageName == context.packageName) {
+        Toast.makeText(context, "Cannot uninstall active launcher", Toast.LENGTH_SHORT).show()
+        return
+    }
+    runCatching {
+        val intent = Intent(Intent.ACTION_DELETE).apply {
+            data = Uri.parse("package:$packageName")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    }.onFailure {
+        Toast.makeText(context, "Uninstall not supported for this system app", Toast.LENGTH_SHORT).show()
+    }
+}
+
+fun shareApp(context: Context, appLabel: String, packageName: String) {
+    runCatching {
+        val text = "Check out $appLabel: https://play.google.com/store/apps/details?id=$packageName"
+        val share = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, appLabel)
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        context.startActivity(Intent.createChooser(share, "Share $appLabel"))
+    }
+}
+
+fun openWallpaperPicker(context: Context) {
+    runCatching {
+        val picker = Intent(Intent.ACTION_SET_WALLPAPER)
+        context.startActivity(Intent.createChooser(picker, "Change wallpaper"))
+    }.onFailure {
+        Toast.makeText(context, "No wallpaper picker found", Toast.LENGTH_SHORT).show()
+    }
+}
+
+@SuppressLint("WrongConstant", "PrivateApi")
+fun expandNotificationShade(context: Context): Boolean {
+    return runCatching {
+        val sbService = context.getSystemService("statusbar") ?: return false
+        val sbManager = Class.forName("android.app.StatusBarManager")
+        val method = sbManager.getMethod("expandNotificationsPanel")
+        method.invoke(sbService)
+        true
+    }.getOrDefault(false)
+}
+
+fun hasContactsPermission(context: Context): Boolean =
+    ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) ==
+        PackageManager.PERMISSION_GRANTED
+
+private fun categoryLabel(info: ApplicationInfo): String {
+    if ((info.flags and ApplicationInfo.FLAG_SYSTEM) != 0 && info.category == ApplicationInfo.CATEGORY_UNDEFINED) {
+        return "System"
+    }
+    return when (info.category) {
+        ApplicationInfo.CATEGORY_GAME -> "Games"
+        ApplicationInfo.CATEGORY_SOCIAL -> "Communication"
+        ApplicationInfo.CATEGORY_AUDIO, ApplicationInfo.CATEGORY_VIDEO, ApplicationInfo.CATEGORY_IMAGE -> "Media"
+        ApplicationInfo.CATEGORY_NEWS -> "News & Reading"
+        ApplicationInfo.CATEGORY_MAPS -> "Maps & Travel"
+        ApplicationInfo.CATEGORY_PRODUCTIVITY -> "Productivity"
+        else -> {
+            if (Build.VERSION.SDK_INT >= 31 && info.category == ApplicationInfo.CATEGORY_ACCESSIBILITY) {
+                "Accessibility"
+            } else {
+                "Utilities"
+            }
+        }
+    }
+}
+
+suspend fun loadInstalledApps(context: Context): List<AppEntry> = withContext(Dispatchers.IO) {
+    val la = context.getSystemService(LauncherApps::class.java) ?: return@withContext emptyList()
+    val dpi = context.resources.displayMetrics.densityDpi
+    runCatching {
+        la.getActivityList(null, Process.myUserHandle())
+            .map { info ->
+                val drawable = runCatching { info.getBadgedIcon(dpi) }.getOrNull()
+                    ?: runCatching { info.getIcon(0) }.getOrNull()
+                val bmp = runCatching { drawable?.toBitmap(144, 144) }.getOrNull()
+                    ?: Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
+                AppEntry(
+                    packageName = info.applicationInfo.packageName,
+                    componentName = info.componentName.flattenToString(),
+                    label = info.label?.toString().orEmpty().ifBlank { info.applicationInfo.packageName },
+                    categoryName = categoryLabel(info.applicationInfo),
+                    icon = bmp
+                )
+            }
+            .sortedBy { it.label.lowercase() }
+    }.getOrDefault(emptyList())
+}
+
+suspend fun loadAppShortcuts(context: Context, packageName: String): List<ShortcutOption> = withContext(Dispatchers.IO) {
+    val la = context.getSystemService(LauncherApps::class.java) ?: return@withContext emptyList()
+    if (!la.hasShortcutHostPermission()) return@withContext emptyList()
+    val dpi = context.resources.displayMetrics.densityDpi
+    val flags = LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or
+        LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or
+        LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED
+    runCatching {
+        val q = LauncherApps.ShortcutQuery()
+            .setPackage(packageName)
+            .setQueryFlags(flags)
+        la.getShortcuts(q, Process.myUserHandle())
+            .orEmpty()
+            .filter { it.isEnabled }
+            .take(5)
+            .map { info ->
+                val icon = runCatching { la.getShortcutIconDrawable(info, dpi)?.toBitmap(120, 120) }.getOrNull()
+                ShortcutOption(
+                    packageName = info.`package`,
+                    id = info.id,
+                    label = info.shortLabel?.toString()?.takeIf { it.isNotBlank() }
+                        ?: info.longLabel?.toString()?.takeIf { it.isNotBlank() }
+                        ?: info.id,
+                    icon = icon
+                )
+            }
+    }.getOrDefault(emptyList())
+}
+
+suspend fun loadHomeShortcutIcons(
+    context: Context,
+    items: List<HomeItem>
+): Map<String, Bitmap> = withContext(Dispatchers.IO) {
+    val la = context.getSystemService(LauncherApps::class.java) ?: return@withContext emptyMap()
+    if (!la.hasShortcutHostPermission()) return@withContext emptyMap()
+    val dpi = context.resources.displayMetrics.densityDpi
+    val result = mutableMapOf<String, Bitmap>()
+    val flags = LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED or
+        LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or
+        LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST
+
+    for (item in items) {
+        if (item.type == HomeItemType.SHORTCUT) {
+            runCatching {
+                val query = LauncherApps.ShortcutQuery()
+                    .setPackage(item.packageName)
+                    .setShortcutIds(listOf(item.shortcutId))
+                    .setQueryFlags(flags)
+                val info = la.getShortcuts(query, Process.myUserHandle())?.firstOrNull()
+                val drawable = info?.let { la.getShortcutIconDrawable(it, dpi) }
+                if (drawable != null) result[item.id] = drawable.toBitmap(144, 144)
+            }
+        } else if (item.type == HomeItemType.FOLDER) {
+            for (child in item.children) {
+                if (child.type != HomeItemType.SHORTCUT) continue
+                runCatching {
+                    val query = LauncherApps.ShortcutQuery()
+                        .setPackage(child.packageName)
+                        .setShortcutIds(listOf(child.shortcutId))
+                        .setQueryFlags(flags)
+                    val info = la.getShortcuts(query, Process.myUserHandle())?.firstOrNull()
+                    val drawable = info?.let { la.getShortcutIconDrawable(it, dpi) }
+                    if (drawable != null) result[child.id] = drawable.toBitmap(144, 144)
+                }
+            }
+        }
+    }
+    result
+}
+
+suspend fun loadInstalledWidgets(
+    context: Context,
+    maxCols: Int,
+    maxRows: Int
+): List<WidgetProviderEntry> = withContext(Dispatchers.IO) {
+    val awm = AppWidgetManager.getInstance(context)
+    val pm = context.packageManager
+    val dpi = context.resources.displayMetrics.densityDpi
+    runCatching {
+        awm.installedProviders.map { info ->
+            val pkg = info.provider.packageName
+            val appLabel = runCatching {
+                val ai = pm.getApplicationInfo(pkg, 0)
+                pm.getApplicationLabel(ai).toString()
+            }.getOrDefault(pkg)
+            val widgetLabel = info.loadLabel(pm)?.toString().orEmpty().ifBlank { appLabel }
+            val preview = runCatching {
+                info.loadPreviewImage(context, dpi)?.toBitmap(160, 160)
+                    ?: info.loadIcon(context, dpi)?.toBitmap(120, 120)
+            }.getOrNull()
+            val cols = ((info.minWidth + 30) / 70).coerceIn(1, maxCols)
+            val rows = ((info.minHeight + 30) / 70).coerceIn(1, maxRows)
+            WidgetProviderEntry(
+                providerInfo = info,
+                packageName = pkg,
+                appLabel = appLabel,
+                widgetLabel = widgetLabel,
+                preview = preview,
+                defaultColSpan = cols,
+                defaultRowSpan = rows
+            )
+        }.sortedWith(compareBy({ it.appLabel.lowercase() }, { it.widgetLabel.lowercase() }))
+    }.getOrDefault(emptyList())
+}
+
+suspend fun searchContacts(
+    context: Context,
+    query: String
+): List<ContactEntry> = withContext(Dispatchers.IO) {
+    if (query.isBlank() || !hasContactsPermission(context)) return@withContext emptyList()
+    val results = mutableListOf<ContactEntry>()
+    val seen = mutableSetOf<String>()
+    runCatching {
+        val projection = arrayOf(
+            ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
+            ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+            ContactsContract.CommonDataKinds.Phone.NUMBER
+        )
+        val selection = "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?"
+        val args = arrayOf("%$query%")
+        context.contentResolver.query(
+            ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+            projection,
+            selection,
+            args,
+            "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC"
+        )?.use { cursor ->
+            val idIdx = cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.CONTACT_ID)
+            val nameIdx = cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+            val numIdx = cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.NUMBER)
+            while (cursor.moveToNext() && results.size < 5) {
+                val id = cursor.getString(idIdx) ?: continue
+                if (!seen.add(id)) continue
+                val name = cursor.getString(nameIdx) ?: continue
+                val num = cursor.getString(numIdx) ?: ""
+                results += ContactEntry(id = id, name = name, phone = num)
+            }
+        }
+    }
+    results
+}

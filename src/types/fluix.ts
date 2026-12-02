@@ -2,17 +2,34 @@ export type AnimationStyle = 'fluid' | 'soft' | 'sharp' | 'bounce';
 export type IconShape = 'circle' | 'squircle' | 'square';
 export type TimeBucket = 'night' | 'morning' | 'afternoon' | 'evening';
 export type WallpaperId = 'alpine' | 'concrete' | 'oled';
+export type SwipeDownAction = 'notifications' | 'search';
+export type DrawerGrouping = 'alpha' | 'categories';
 
-export interface HomeGridItem {
+export interface HomeFolderChild {
   id: string;
-  type: 'app' | 'shortcut' | 'widget';
+  type: 'app' | 'shortcut';
   packageName: string;
   shortcutId?: string;
   label: string;
   iconKey: string;
   customTint?: string;
+}
+
+export interface HomeGridItem {
+  id: string;
+  type: 'app' | 'shortcut' | 'widget' | 'folder';
+  packageName: string;
+  shortcutId?: string;
+  label: string;
+  iconKey: string;
+  customTint?: string;
+  page: number;
   row: number;
   col: number;
+  colSpan: number;
+  rowSpan: number;
+  isDock?: boolean;
+  children?: HomeFolderChild[];
 }
 
 export interface PinnedShortcut {
@@ -27,6 +44,15 @@ export interface PinnedShortcut {
 export interface FluixPrefs {
   isDefaultLauncher: boolean;
   shortcutPinningEnabled: boolean;
+  homeCols: number;
+  homeRows: number;
+  homePageCount: number;
+  defaultHomePage: number;
+  dockEnabled: boolean;
+  notificationBadgesEnabled: boolean;
+  contactsSearchEnabled: boolean;
+  swipeDownAction: SwipeDownAction;
+  drawerGrouping: DrawerGrouping;
   animStyle: AnimationStyle;
   animIntensity: number; // 0.3 to 2.0
   lightweightMode: boolean;
@@ -36,6 +62,8 @@ export interface FluixPrefs {
   drawerBlur: number; // 0 to 36 (Android 12+)
   iconShape: IconShape;
   privatePackages: string[];
+  hiddenPackages: string[];
+  recentPackages: string[];
   homeItems: HomeGridItem[];
   pinnedShortcuts: PinnedShortcut[];
   usageCounts: Record<TimeBucket, Record<string, number>>;

@@ -158,7 +158,13 @@ class PinActivity : ComponentActivity() {
                             }
                             val accepted = runCatching { request.accept(options) }.getOrDefault(false)
                             if (accepted && allocatedWidgetId != -1) {
-                                prefs.addHomeWidget(allocatedWidgetId, providerPkg, label)
+                                prefs.addHomeWidget(
+                                    appWidgetId = allocatedWidgetId,
+                                    packageName = providerPkg,
+                                    label = label,
+                                    colSpan = 1,
+                                    rowSpan = 1
+                                )
                                 Toast.makeText(this, "Added $label to Home", Toast.LENGTH_SHORT).show()
                             } else if (allocatedWidgetId != -1) {
                                 runCatching { widgetHost.deleteAppWidgetId(allocatedWidgetId) }

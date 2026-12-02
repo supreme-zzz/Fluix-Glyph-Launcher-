@@ -21,6 +21,9 @@ import crashHandlerKt from '../../app/src/main/java/com/fluix/launcher/CrashHand
 import webActivityKt from '../../app/src/main/java/com/fluix/launcher/WebActivity.kt?raw';
 import updaterKt from '../../app/src/main/java/com/fluix/launcher/Updater.kt?raw';
 import extraKt from '../../app/src/main/java/com/fluix/launcher/Extra.kt?raw';
+import notificationBadgeServiceKt from '../../app/src/main/java/com/fluix/launcher/NotificationBadgeService.kt?raw';
+import launcherDataKt from '../../app/src/main/java/com/fluix/launcher/LauncherData.kt?raw';
+import homeOverlaysKt from '../../app/src/main/java/com/fluix/launcher/HomeOverlays.kt?raw';
 import mainActivityKt from '../../app/src/main/java/com/fluix/launcher/MainActivity.kt?raw';
 import homeActivityKt from '../../app/src/main/java/com/fluix/launcher/HomeActivity.kt?raw';
 
@@ -185,6 +188,27 @@ export const ANDROID_REPO_FILES: RepoFile[] = [
     content: extraKt,
   },
   {
+    path: 'app/src/main/java/com/fluix/launcher/NotificationBadgeService.kt',
+    language: 'kotlin',
+    category: 'kotlin',
+    summary: 'NotificationListenerService + live StateFlow notification dots/badges per package',
+    content: notificationBadgeServiceKt,
+  },
+  {
+    path: 'app/src/main/java/com/fluix/launcher/LauncherData.kt',
+    language: 'kotlin',
+    category: 'kotlin',
+    summary: 'App/widget/shortcut/contact loaders, categories, uninstall/share/app-info/wallpaper/shade actions',
+    content: launcherDataKt,
+  },
+  {
+    path: 'app/src/main/java/com/fluix/launcher/HomeOverlays.kt',
+    language: 'kotlin',
+    category: 'kotlin',
+    summary: 'Empty-space menu, folder popup, widget picker, page overview (pinch), recents, and app icon actions',
+    content: homeOverlaysKt,
+  },
+  {
     path: 'app/src/main/java/com/fluix/launcher/MainActivity.kt',
     language: 'kotlin',
     category: 'kotlin',
@@ -195,7 +219,7 @@ export const ANDROID_REPO_FILES: RepoFile[] = [
     path: 'app/src/main/java/com/fluix/launcher/HomeActivity.kt',
     language: 'kotlin',
     category: 'kotlin',
-    summary: '5x6 top-left Home grid (apps, shortcuts, 1x1 widgets), 5-col full-color drawer, dynamic Add-to-Home sheets',
+    summary: 'Multi-page Home grid, Dock, folders, widgets, drawer A-Z/Categories, drag-to-Home, pinch & swipe gestures',
     content: homeActivityKt,
   },
 ];

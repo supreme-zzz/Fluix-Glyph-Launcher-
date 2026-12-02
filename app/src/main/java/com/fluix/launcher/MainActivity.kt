@@ -97,10 +97,10 @@ import kotlinx.coroutines.delay
 
 private enum class SettingsRoute(val title: String, val subtitle: String) {
     MENU("Fluix", "Main Menu"),
-    LAUNCHER("Home & Launcher", "Default home app & quick launch"),
+    LAUNCHER("Home, Grid & Gestures", "Default home app, grid, dock, badges & swipes"),
     PINNING("Shortcut Pinning", "Icon changers, home items & grid slots"),
     LOOK_MOTION("Look & Motion", "Accent swatches, animations & icon shape"),
-    PRIVATE("Private Apps", "Biometric vault & hidden apps"),
+    PRIVATE("Private & Hidden", "Biometric vault & hidden drawer apps"),
     BACKUP_UPDATES("Backup & Updates", "JSON export, OTA notes & APK updates")
 }
 
@@ -427,8 +427,8 @@ private fun SettingsHost(
                             prefs = prefs,
                             icon = Icons.Default.Home,
                             accent = accent,
-                            title = "Home & Launcher",
-                            subtitle = if (isDefaultHome) "Default launcher active · Change or open Home" else "Set Fluix as default Home app",
+                            title = "Home, Grid & Gestures",
+                            subtitle = "${prefs.homeCols}×${prefs.homeRows} grid · ${prefs.homePageCount} page${if (prefs.homePageCount == 1) "" else "s"} · ${if (isDefaultHome) "Active" else "Setup"}",
                             onClick = { route = SettingsRoute.LAUNCHER }
                         )
                         MainMenuCard(
@@ -436,8 +436,8 @@ private fun SettingsHost(
                             prefs = prefs,
                             icon = Icons.Default.Lock,
                             accent = accent,
-                            title = "Private Apps",
-                            subtitle = "$privateCount hidden · Biometric vault",
+                            title = "Private & Hidden",
+                            subtitle = "$privateCount private · ${prefs.hiddenPackages().size} hidden",
                             onClick = { route = SettingsRoute.PRIVATE }
                         )
                         MainMenuCard(
@@ -456,6 +456,11 @@ private fun SettingsHost(
                             prefs = prefs,
                             accent = accent,
                             isDefaultHome = isDefaultHome
+                        )
+                        HomeLayoutAndGesturesSection(
+                            prefs = prefs,
+                            accent = accent,
+                            onChanged = onPrefsChanged
                         )
                     }
 

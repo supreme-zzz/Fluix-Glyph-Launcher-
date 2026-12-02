@@ -46,7 +46,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -190,7 +192,7 @@ fun ShortcutPinningSection(
                     lineHeight = 17.sp
                 )
                 Text(
-                    "New apps, shortcuts, and icon widgets automatically fill the top-leftmost open spot on your 5×6 Home grid.",
+                    "New apps, shortcuts, and icon widgets automatically fill the top-leftmost open spot on your ${prefs.homeCols}×${prefs.homeRows} Home grid.",
                     color = Color(0xFF9A9AA6),
                     fontSize = 11.sp,
                     lineHeight = 16.sp
@@ -199,7 +201,7 @@ fun ShortcutPinningSection(
         }
 
         Spacer(Modifier.height(14.dp))
-        Text("Home Screen Items (${homeItems.size} / ${HOME_GRID_COLS * HOME_GRID_ROWS})", color = Color(0xFF9A9AA6), fontSize = 12.sp)
+        Text("Home Screen Items (${homeItems.size})", color = Color(0xFF9A9AA6), fontSize = 12.sp)
         Spacer(Modifier.height(8.dp))
 
         AnimatedContent(
@@ -292,7 +294,8 @@ fun PrivateAppsSection(
     onPrivateChanged: () -> Unit
 ) {
     val context = LocalContext.current
-    var count by remember { mutableIntStateOf(prefs.privatePackages().size) }
+    var privateCount by remember { mutableIntStateOf(prefs.privatePackages().size) }
+    var hiddenCount by remember { mutableIntStateOf(prefs.hiddenPackages().size) }
 
     SectionCard("Private Vault") {
         Row(
@@ -301,7 +304,7 @@ fun PrivateAppsSection(
         ) {
             Icon(Icons.Default.Lock, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
             Text(
-                "$count hidden app${if (count == 1) "" else "s"} in Private",
+                "$privateCount hidden app${if (privateCount == 1) "" else "s"} in Private",
                 color = Color.White,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium
@@ -309,13 +312,13 @@ fun PrivateAppsSection(
         }
         Spacer(Modifier.height(10.dp))
         Text(
-            "Long-press any app inside your Home drawer and choose Move to Private. Hidden apps disappear from search and suggestions until unlocked with biometrics or device PIN, and re-lock automatically when the drawer closes.",
+            "Long-press any app inside your Home drawer and choose Private. Hidden apps disappear from search and suggestions until unlocked with biometrics or device PIN.",
             color = Color(0xFF9A9AA6),
             fontSize = 12.sp,
             lineHeight = 18.sp
         )
         AnimatedVisibility(
-            visible = count > 0,
+            visible = privateCount > 0,
             enter = fadeIn(fluixTween(prefs)) + expandVertically(fluixTween(prefs)),
             exit = fadeOut(fluixTween(prefs, 160)) + shrinkVertically(fluixTween(prefs, 160))
         ) {
@@ -324,15 +327,235 @@ fun PrivateAppsSection(
                 OutlinedButton(
                     onClick = {
                         prefs.clearPrivate()
-                        count = 0
+                        privateCount = 0
                         onPrivateChanged()
-                        Toast.makeText(context, "All apps restored to drawer", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "All private apps restored to drawer", Toast.LENGTH_SHORT).show()
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Unhide all private apps", color = Color.White)
                 }
             }
+        }
+    }
+
+    Spacer(Modifier.height(12.dp))
+    SectionCard("Hidden Drawer Apps") {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(Icons.Default.VisibilityOff, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+            Text(
+                "$hiddenCount hidden app${if (hiddenCount == 1) "" else "s"} from drawer",
+                color = Color.White,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(
+            "Long-press any app in the drawer and tap Hide to keep it out of sight without moving it into the biometric Private vault.",
+            color = Color(0xFF9A9AA6),
+            fontSize = 12.sp,
+            lineHeight = 18.sp
+        )
+        if (hiddenCount > 0) {
+            Spacer(Modifier.height(12.dp))
+            OutlinedButton(
+                onClick = {
+                    prefs.clearHidden()
+                    hiddenCount = 0
+                    onPrivateChanged()
+                    Toast.makeText(context, "Hidden apps restored", Toast.LENGTH_SHORT).show()
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Restore all hidden apps", color = Color.White)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun HomeLayoutAndGesturesSection(
+    prefs: Prefs,
+    accent: Color,
+    onChanged: () -> Unit
+) {
+    val context = LocalContext.current
+    var cols by remember { mutableIntStateOf(prefs.homeCols) }
+    var rows by remember { mutableIntStateOf(prefs.homeRows) }
+    var dock by remember { mutableStateOf(prefs.dockEnabled) }
+    var badges by remember { mutableStateOf(prefs.notificationBadgesEnabled) }
+    var contacts by remember { mutableStateOf(prefs.contactsSearchEnabled) }
+    var swipeDown by remember { mutableStateOf(prefs.swipeDownAction) }
+    var grouping by remember { mutableStateOf(prefs.drawerGrouping) }
+    val listenerEnabled = remember { NotificationBadgeStore.isListenerEnabled(context) }
+
+    SectionCard("Home Grid & Dock") {
+        Text("Grid Columns ($cols)", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(4, 5, 6).forEach { value ->
+                val active = cols == value
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (active) accent else Color(0xFF1E1E24))
+                        .clickable {
+                            cols = value
+                            prefs.homeCols = value
+                            onChanged()
+                        }
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    Text("$value cols", color = if (active) Color.Black else Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        Text("Grid Rows ($rows)", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(5, 6, 7).forEach { value ->
+                val active = rows == value
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (active) accent else Color(0xFF1E1E24))
+                        .clickable {
+                            rows = value
+                            prefs.homeRows = value
+                            onChanged()
+                        }
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    Text("$value rows", color = if (active) Color.Black else Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Bottom Dock", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text("Persistent bottom row across Home pages", color = Color(0xFF9A9AA6), fontSize = 12.sp)
+            }
+            Switch(checked = dock, onCheckedChange = {
+                dock = it
+                prefs.dockEnabled = it
+                onChanged()
+            })
+        }
+
+        Spacer(Modifier.height(10.dp))
+        Text("App Drawer Grouping", color = Color(0xFF9A9AA6), fontSize = 12.sp)
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            DrawerGrouping.entries.forEach { mode ->
+                val active = grouping == mode
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (active) accent else Color(0xFF1E1E24))
+                        .clickable {
+                            grouping = mode
+                            prefs.drawerGrouping = mode
+                            onChanged()
+                        }
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                ) {
+                    Text(mode.label, color = if (active) Color.Black else Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+
+    Spacer(Modifier.height(12.dp))
+    SectionCard("Gestures, Badges & Search") {
+        Text("Swipe down on Home screen", color = Color(0xFF9A9AA6), fontSize = 12.sp)
+        Spacer(Modifier.height(6.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SwipeDownAction.entries.forEach { action ->
+                val active = swipeDown == action
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (active) accent else Color(0xFF1E1E24))
+                        .clickable {
+                            swipeDown = action
+                            prefs.swipeDownAction = action
+                            onChanged()
+                        }
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                ) {
+                    Text(action.label, color = if (active) Color.Black else Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "Also active: Swipe up for App Drawer, Swipe left/right across Home pages, Two-finger Pinch for Page Overview, and Long-press empty space.",
+            color = Color(0xFF9A9AA6),
+            fontSize = 11.sp,
+            lineHeight = 16.sp
+        )
+
+        Spacer(Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Notification dots / badges", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    if (listenerEnabled) "Listener active · live badges enabled" else "Tap below to allow notification access",
+                    color = Color(0xFF9A9AA6),
+                    fontSize = 12.sp
+                )
+            }
+            Switch(checked = badges, onCheckedChange = {
+                badges = it
+                prefs.notificationBadgesEnabled = it
+                onChanged()
+            })
+        }
+
+        if (!listenerEnabled && badges) {
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = { NotificationBadgeStore.openListenerSettings(context) },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Default.Notifications, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.size(8.dp))
+                Text("Enable notification badge access", color = Color.White)
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Search contacts", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text("Show matching contacts in Search bar", color = Color(0xFF9A9AA6), fontSize = 12.sp)
+            }
+            Switch(checked = contacts, onCheckedChange = {
+                contacts = it
+                prefs.contactsSearchEnabled = it
+                onChanged()
+            })
         }
     }
 }
