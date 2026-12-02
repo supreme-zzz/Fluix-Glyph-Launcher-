@@ -7,6 +7,7 @@ import android.content.pm.LauncherApps
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Bundle
+import android.os.Process
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.RemoteViews
@@ -14,6 +15,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -55,7 +57,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.res.ResourcesCompat
-import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -68,10 +69,48 @@ private data class PendingPinPreview(
     val isWidget: Boolean = false
 )
 
+private data class PendingWidgetBindState(
+    val prefs: Prefs,
+    val request: LauncherApps.PinItemRequest,
+    val widgetId: Int,
+    val providerPkg: String,
+    val label: String,
+    val colSpan: Int,
+    val rowSpan: Int,
+    val previewBmp: Bitmap?,
+    val options: Bundle
+)
+
 class PinActivity : ComponentActivity() {
 
-    private var allocatedWidgetId: Int = -1
+    private var pendingWidgetBind: PendingWidgetBindState? = null
     private val widgetHost by lazy { AppWidgetHost(applicationContext, 1024) }
+
+    private val widgetBindLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { res ->
+        val pending = pendingWidgetBind
+        pendingWidgetBind = null
+        if (pending == null) {
+            finish()
+            return@registerForActivityResult
+        }
+        val awm = AppWidgetManager.getInstance(this)
+        if (res.resultCode == RESULT_OK) {
+            runCatching { pending.request.accept(pending.options) }
+            val boundInfo = runCatching { awm.getAppWidgetInfo(pending.widgetId) }.getOrNull()
+            if (boundInfo != null) {
+                finalizePinnedWidget(pending)
+            } else {
+                runCatching { widgetHost.deleteAppWidgetId(pending.widgetId) }
+                Toast.makeText(this, "Could not bind ${pending.label}", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            runCatching { widgetHost.deleteAppWidgetId(pending.widgetId) }
+            Toast.makeText(this, "Widget permission denied", Toast.LENGTH_SHORT).show()
+        }
+        finish()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -97,7 +136,7 @@ class PinActivity : ComponentActivity() {
                         return
                     }
                     val targetIntent = info.intent ?: info.intents?.lastOrNull()
-                    val targetUri = targetIntent?.toUri(Intent.URI_INTENT_SCHEME).orEmpty()
+                    var targetUri = targetIntent?.toUri(Intent.URI_INTENT_SCHEME).orEmpty()
                     val targetPkg = targetIntent?.component?.packageName
                         ?: targetIntent?.`package`
                         ?: info.`package`
@@ -111,12 +150,16 @@ class PinActivity : ComponentActivity() {
                         ?: info.longLabel?.toString()?.takeIf { it.isNotBlank() }
                         ?: appLabel
 
-                    val bmp = runCatching {
-                        launcherApps?.getShortcutIconDrawable(info, dpi)?.toBitmap(256, 256)
-                            ?: launcherApps?.getShortcutBadgedIconDrawable(info, dpi)?.toBitmap(256, 256)
-                            ?: targetIntent?.component?.let { packageManager.getActivityIcon(it) }?.toBitmap(256, 256)
-                            ?: packageManager.getApplicationIcon(targetPkg).toBitmap(256, 256)
-                    }.getOrNull()
+                    val directShortcutDrawable = runCatching { launcherApps?.getShortcutIconDrawable(info, dpi) }.getOrNull()
+                        ?: runCatching { launcherApps?.getShortcutIconDrawable(info, 0) }.getOrNull()
+                        ?: runCatching { launcherApps?.getShortcutBadgedIconDrawable(info, dpi) }.getOrNull()
+
+                    val previewDrawable = directShortcutDrawable
+                        ?: runCatching { targetIntent?.component?.let { packageManager.getActivityIcon(it) } }.getOrNull()
+                        ?: runCatching { packageManager.getApplicationIcon(targetPkg) }.getOrNull()
+                        ?: runCatching { packageManager.getApplicationIcon(info.`package`) }.getOrNull()
+
+                    val bmp = runCatching { previewDrawable?.let { drawableToSoftwareBitmap(it, 256) } }.getOrNull()
 
                     showDynamicConfirmation(
                         prefs = prefs,
@@ -128,9 +171,42 @@ class PinActivity : ComponentActivity() {
                             isWidget = false
                         ),
                         onConfirm = {
-                            if (runCatching { request.accept() }.getOrDefault(false)) {
-                                val iconPath = if (bmp != null) {
-                                    saveCustomIconBitmap(this, "sc_${info.`package`}_${info.id}", bmp)
+                            val accepted = runCatching { request.accept() }.getOrDefault(false)
+                            if (accepted) {
+                                var finalBmp = bmp
+                                val freshInfo = runCatching {
+                                    val flags = LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED or
+                                        LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or
+                                        LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST
+                                    val query = LauncherApps.ShortcutQuery()
+                                        .setPackage(info.`package`)
+                                        .setShortcutIds(listOf(info.id))
+                                        .setQueryFlags(flags)
+                                    launcherApps?.getShortcuts(query, Process.myUserHandle())?.firstOrNull()
+                                }.getOrNull()
+
+                                if (freshInfo != null) {
+                                    if (targetUri.isBlank()) {
+                                        val freshIntent = freshInfo.intent ?: freshInfo.intents?.lastOrNull()
+                                        targetUri = freshIntent?.toUri(Intent.URI_INTENT_SCHEME).orEmpty()
+                                    }
+                                    if (directShortcutDrawable == null || finalBmp == null) {
+                                        val freshDrawable = runCatching { launcherApps?.getShortcutIconDrawable(freshInfo, dpi) }.getOrNull()
+                                            ?: runCatching { launcherApps?.getShortcutIconDrawable(freshInfo, 0) }.getOrNull()
+                                            ?: runCatching { launcherApps?.getShortcutBadgedIconDrawable(freshInfo, dpi) }.getOrNull()
+                                        val freshBmp = runCatching {
+                                            freshDrawable?.let { drawableToSoftwareBitmap(it, 256) }
+                                        }.getOrNull()
+                                        if (freshBmp != null) finalBmp = freshBmp
+                                    }
+                                }
+
+                                val iconPath = if (finalBmp != null) {
+                                    saveCustomIconBitmap(
+                                        this,
+                                        "sc_${info.`package`}_${info.id}_${System.currentTimeMillis()}",
+                                        finalBmp
+                                    )
                                 } else {
                                     ""
                                 }
@@ -142,6 +218,8 @@ class PinActivity : ComponentActivity() {
                                     customIconPath = iconPath
                                 )
                                 Toast.makeText(this, "Added $label to Home", Toast.LENGTH_SHORT).show()
+                            } else {
+                                Toast.makeText(this, "Could not pin $label", Toast.LENGTH_SHORT).show()
                             }
                             finish()
                         },
@@ -159,6 +237,8 @@ class PinActivity : ComponentActivity() {
                     val providerPkg = provider.provider.packageName
                     val label = provider.loadLabel(packageManager)?.toString()?.takeIf { it.isNotBlank() }
                         ?: "Widget"
+                    val colSpan = ((provider.minWidth + 30) / 70).coerceIn(1, prefs.homeCols)
+                    val rowSpan = ((provider.minHeight + 30) / 70).coerceIn(1, prefs.homeRows)
 
                     @Suppress("DEPRECATION")
                     val previewRv = runCatching {
@@ -167,10 +247,11 @@ class PinActivity : ComponentActivity() {
                     }.getOrNull()
 
                     val rvBitmap = previewRv?.let { renderRemoteViewsBitmap(it) }
+                    val fallbackDrawable = runCatching { provider.loadPreviewImage(this, dpi) }.getOrNull()
+                        ?: runCatching { provider.loadIcon(this, dpi) }.getOrNull()
+                        ?: runCatching { packageManager.getApplicationIcon(providerPkg) }.getOrNull()
                     val bmp = rvBitmap ?: runCatching {
-                        provider.loadPreviewImage(this, dpi)?.toBitmap(256, 256)
-                            ?: provider.loadIcon(this, dpi)?.toBitmap(256, 256)
-                            ?: packageManager.getApplicationIcon(providerPkg).toBitmap(256, 256)
+                        fallbackDrawable?.let { drawableToSoftwareBitmap(it, 256) }
                     }.getOrNull()
 
                     showDynamicConfirmation(
@@ -178,38 +259,84 @@ class PinActivity : ComponentActivity() {
                         preview = PendingPinPreview(
                             title = label,
                             subtitle = providerPkg,
-                            sizeTag = "1 × 1",
+                            sizeTag = "$colSpan × $rowSpan",
                             icon = bmp,
                             remoteViews = previewRv,
                             isWidget = true
                         ),
                         onConfirm = {
-                            allocatedWidgetId = runCatching { widgetHost.allocateAppWidgetId() }.getOrDefault(-1)
-                            val options = if (allocatedWidgetId != -1) {
-                                Bundle().apply { putInt(AppWidgetManager.EXTRA_APPWIDGET_ID, allocatedWidgetId) }
-                            } else {
-                                null
+                            val widgetId = runCatching { widgetHost.allocateAppWidgetId() }.getOrDefault(-1)
+                            if (widgetId == -1) {
+                                Toast.makeText(this, "Could not allocate widget", Toast.LENGTH_SHORT).show()
+                                finish()
+                                return@showDynamicConfirmation
                             }
-                            val accepted = runCatching { request.accept(options) }.getOrDefault(false)
-                            if (accepted && allocatedWidgetId != -1) {
-                                val iconPath = if (bmp != null) {
-                                    saveCustomIconBitmap(this, "wg_$allocatedWidgetId", bmp)
+
+                            val awm = AppWidgetManager.getInstance(this)
+                            val minW = (colSpan * 72).coerceAtLeast(72)
+                            val minH = (rowSpan * 72).coerceAtLeast(72)
+                            val sizeBundle = Bundle().apply {
+                                putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, minW)
+                                putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, minH)
+                                putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, minW + 64)
+                                putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, minH + 64)
+                            }
+                            val options = Bundle(sizeBundle).apply {
+                                putInt(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+                            }
+
+                            val pendingState = PendingWidgetBindState(
+                                prefs = prefs,
+                                request = request,
+                                widgetId = widgetId,
+                                providerPkg = providerPkg,
+                                label = label,
+                                colSpan = colSpan,
+                                rowSpan = rowSpan,
+                                previewBmp = bmp,
+                                options = options
+                            )
+
+                            val allowed = runCatching {
+                                awm.bindAppWidgetIdIfAllowed(widgetId, provider.profile, provider.provider, sizeBundle)
+                            }.getOrDefault(false)
+
+                            if (allowed) {
+                                runCatching { request.accept(options) }
+                                if (runCatching { awm.getAppWidgetInfo(widgetId) }.getOrNull() != null) {
+                                    finalizePinnedWidget(pendingState)
                                 } else {
-                                    ""
+                                    runCatching { widgetHost.deleteAppWidgetId(widgetId) }
+                                    Toast.makeText(this, "Could not add $label", Toast.LENGTH_SHORT).show()
                                 }
-                                prefs.addHomeWidget(
-                                    appWidgetId = allocatedWidgetId,
-                                    packageName = providerPkg,
-                                    label = label,
-                                    colSpan = 1,
-                                    rowSpan = 1,
-                                    customIconPath = iconPath
-                                )
-                                Toast.makeText(this, "Added $label to Home", Toast.LENGTH_SHORT).show()
-                            } else if (allocatedWidgetId != -1) {
-                                runCatching { widgetHost.deleteAppWidgetId(allocatedWidgetId) }
+                                finish()
+                            } else {
+                                val acceptedDirectly = runCatching { request.accept(options) }.getOrDefault(false)
+                                val boundDirectly = runCatching { awm.getAppWidgetInfo(widgetId) }.getOrNull() != null
+                                if (acceptedDirectly && boundDirectly) {
+                                    finalizePinnedWidget(pendingState)
+                                    finish()
+                                } else if (boundDirectly) {
+                                    finalizePinnedWidget(pendingState)
+                                    finish()
+                                } else {
+                                    pendingWidgetBind = pendingState
+                                    val bindIntent = Intent(AppWidgetManager.ACTION_APPWIDGET_BIND).apply {
+                                        putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
+                                        putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, provider.provider)
+                                        putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE, provider.profile)
+                                        putExtra(AppWidgetManager.EXTRA_APPWIDGET_OPTIONS, sizeBundle)
+                                    }
+                                    runCatching {
+                                        widgetBindLauncher.launch(bindIntent)
+                                    }.onFailure {
+                                        pendingWidgetBind = null
+                                        runCatching { widgetHost.deleteAppWidgetId(widgetId) }
+                                        Toast.makeText(this, "Unable to request widget permission", Toast.LENGTH_SHORT).show()
+                                        finish()
+                                    }
+                                }
                             }
-                            finish()
                         },
                         onCancel = { finish() }
                     )
@@ -229,18 +356,27 @@ class PinActivity : ComponentActivity() {
             val label = legacyName?.takeIf { it.isNotBlank() } ?: legacyPkg
             @Suppress("DEPRECATION")
             val directIcon = intent.getParcelableExtra<Bitmap>(Intent.EXTRA_SHORTCUT_ICON)
+                ?.let { runCatching { ensureSoftwareBitmap(it) }.getOrNull() }
             @Suppress("DEPRECATION")
             val iconRes = intent.getParcelableExtra<Intent.ShortcutIconResource>(Intent.EXTRA_SHORTCUT_ICON_RESOURCE)
             val resBmp = iconRes?.let { res ->
                 runCatching {
                     val pkgRes = packageManager.getResourcesForApplication(res.packageName)
-                    val id = pkgRes.getIdentifier(res.resourceName, null, null)
-                    if (id != 0) ResourcesCompat.getDrawable(pkgRes, id, null)?.toBitmap(256, 256) else null
+                    val id = pkgRes.getIdentifier(res.resourceName, null, null).takeIf { it != 0 }
+                        ?: pkgRes.getIdentifier(res.resourceName, "drawable", res.packageName).takeIf { it != 0 }
+                        ?: pkgRes.getIdentifier(res.resourceName, "mipmap", res.packageName)
+                    if (id != 0) {
+                        ResourcesCompat.getDrawable(pkgRes, id, null)?.let { drawableToSoftwareBitmap(it, 256) }
+                    } else {
+                        null
+                    }
                 }.getOrNull()
             }
+            val fallbackIconDrawable = runCatching {
+                legacyShortcutIntent.component?.let { packageManager.getActivityIcon(it) }
+            }.getOrNull() ?: runCatching { packageManager.getApplicationIcon(legacyPkg) }.getOrNull()
             val bmp = directIcon ?: resBmp ?: runCatching {
-                legacyShortcutIntent.component?.let { packageManager.getActivityIcon(it) }?.toBitmap(256, 256)
-                    ?: packageManager.getApplicationIcon(legacyPkg).toBitmap(256, 256)
+                fallbackIconDrawable?.let { drawableToSoftwareBitmap(it, 256) }
             }.getOrNull()
 
             val targetUri = legacyShortcutIntent.toUri(Intent.URI_INTENT_SCHEME)
@@ -257,7 +393,7 @@ class PinActivity : ComponentActivity() {
                 ),
                 onConfirm = {
                     val iconPath = if (bmp != null) {
-                        saveCustomIconBitmap(this, "sc_$legacyId", bmp)
+                        saveCustomIconBitmap(this, "sc_${legacyId}_${System.currentTimeMillis()}", bmp)
                     } else {
                         ""
                     }
@@ -277,6 +413,27 @@ class PinActivity : ComponentActivity() {
         }
 
         finish()
+    }
+
+    private fun finalizePinnedWidget(pending: PendingWidgetBindState) {
+        val iconPath = if (pending.previewBmp != null) {
+            saveCustomIconBitmap(
+                this,
+                "wg_${pending.widgetId}_${System.currentTimeMillis()}",
+                pending.previewBmp
+            )
+        } else {
+            ""
+        }
+        pending.prefs.addHomeWidget(
+            appWidgetId = pending.widgetId,
+            packageName = pending.providerPkg,
+            label = pending.label,
+            colSpan = pending.colSpan,
+            rowSpan = pending.rowSpan,
+            customIconPath = iconPath
+        )
+        Toast.makeText(this, "Added ${pending.label} to Home", Toast.LENGTH_SHORT).show()
     }
 
     private fun renderRemoteViewsBitmap(rv: RemoteViews): Bitmap? = runCatching {
@@ -327,6 +484,7 @@ private fun PinConfirmationSheet(
 ) {
     val scope = rememberCoroutineScope()
     val anim = remember { Animatable(0f) }
+    val previewImage = remember(preview.icon) { preview.icon?.asImageBitmap() }
     LaunchedEffect(Unit) {
         anim.animateTo(1f, fluixFloatSpring(prefs))
     }
@@ -413,9 +571,9 @@ private fun PinConfirmationSheet(
                             },
                             modifier = Modifier.fillMaxSize().clip(shape)
                         )
-                    } else if (preview.icon != null) {
+                    } else if (previewImage != null) {
                         Image(
-                            bitmap = preview.icon.asImageBitmap(),
+                            bitmap = previewImage,
                             contentDescription = preview.title,
                             filterQuality = FilterQuality.High,
                             colorFilter = null,

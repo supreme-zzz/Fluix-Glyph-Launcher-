@@ -8,12 +8,14 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
 import android.content.Context
 import android.content.Intent
+import android.content.pm.LauncherApps
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.UserHandle
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.view.WindowManager
@@ -78,6 +80,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Contacts
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
@@ -93,16 +96,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -118,6 +124,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
@@ -186,11 +193,21 @@ private class FluixAppWidgetHostView(
     }
 }
 
+private class CoordinatesHolder {
+    var coords: LayoutCoordinates? = null
+}
+
 class HomeActivity : FragmentActivity() {
+
+    companion object {
+        private const val REQ_CONFIGURE_WIDGET = 4102
+    }
 
     private lateinit var prefs: Prefs
     private var homePressTick by mutableIntStateOf(0)
     private var widgetLongPressHandler by mutableStateOf<(Int) -> Unit>({})
+    private var lastBlurRadius: Int = -1
+    private var pendingWidgetConfigCallback: ((Boolean) -> Unit)? = null
     private val appWidgetHost by lazy {
         object : AppWidgetHost(applicationContext, 1024) {
             override fun onCreateView(
@@ -218,8 +235,33 @@ class HomeActivity : FragmentActivity() {
                 homePressTick = homePressTick,
                 onRegisterWidgetLongPress = { widgetLongPressHandler = it },
                 onUpdateBlur = { progress -> applyWindowBlur(progress) },
-                onAuthenticatePrivate = { onSuccess -> promptBiometric(onSuccess) }
+                onAuthenticatePrivate = { onSuccess -> promptBiometric(onSuccess) },
+                onLaunchWidgetConfigure = { widgetId, onResult ->
+                    pendingWidgetConfigCallback = onResult
+                    runCatching {
+                        appWidgetHost.startAppWidgetConfigureActivityForResult(
+                            this,
+                            widgetId,
+                            0,
+                            REQ_CONFIGURE_WIDGET,
+                            null
+                        )
+                    }.onFailure {
+                        pendingWidgetConfigCallback = null
+                        onResult(true)
+                    }
+                }
             )
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_CONFIGURE_WIDGET) {
+            val cb = pendingWidgetConfigCallback
+            pendingWidgetConfigCallback = null
+            cb?.invoke(resultCode == Activity.RESULT_OK)
         }
     }
 
@@ -247,8 +289,11 @@ class HomeActivity : FragmentActivity() {
     private fun applyWindowBlur(progress: Float) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             runCatching {
-                val radius = if (progress <= 0.01f) 0 else (prefs.drawerBlur * progress).toInt()
-                window.setBackgroundBlurRadius(radius)
+                val radius = if (progress <= 0.01f) 0 else (prefs.drawerBlur * progress).toInt().coerceIn(0, 32)
+                if (radius != lastBlurRadius) {
+                    lastBlurRadius = radius
+                    window.setBackgroundBlurRadius(radius)
+                }
             }
         }
     }
@@ -286,7 +331,8 @@ private fun HomeScreen(
     homePressTick: Int,
     onRegisterWidgetLongPress: ((Int) -> Unit) -> Unit,
     onUpdateBlur: (Float) -> Unit,
-    onAuthenticatePrivate: (() -> Unit) -> Unit
+    onAuthenticatePrivate: (() -> Unit) -> Unit,
+    onLaunchWidgetConfigure: (Int, (Boolean) -> Unit) -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -348,15 +394,17 @@ private fun HomeScreen(
     )
     val iconShape = remember(prefsTick) { shapeForIcon(prefs.iconShape) }
 
-    val closeDrawer: () -> Unit = {
-        drawerTarget = false
-        drawerSearchExpanded = false
-        query = ""
-        quickSettingsOpen = false
-        privateUnlocked = false
-        selectedDrawerApp = null
-        focusManager.clearFocus()
-        keyboardController?.hide()
+    val closeDrawer: () -> Unit = remember(focusManager, keyboardController) {
+        {
+            drawerTarget = false
+            drawerSearchExpanded = false
+            query = ""
+            quickSettingsOpen = false
+            privateUnlocked = false
+            selectedDrawerApp = null
+            focusManager.clearFocus()
+            keyboardController?.hide()
+        }
     }
 
     val contactsPermLauncher = rememberLauncherForActivityResult(
@@ -368,64 +416,37 @@ private fun HomeScreen(
         }
     }
 
-    val widgetConfigureLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { res ->
-        val entry = pendingWidgetEntry
-        val id = pendingWidgetId
-        if (entry != null && id != -1) {
-            if (res.resultCode == Activity.RESULT_OK) {
-                prefs.addHomeWidget(
-                    appWidgetId = id,
-                    packageName = entry.packageName,
-                    label = entry.widgetLabel,
-                    preferredPage = pagerState.currentPage,
-                    colSpan = entry.defaultColSpan,
-                    rowSpan = entry.defaultRowSpan,
-                    explicitRow = emptySpaceSlot?.row,
-                    explicitCol = emptySpaceSlot?.col
-                )
-                homeItems = prefs.homeItems()
-                prefsTick++
-                Toast.makeText(context, "Added ${entry.widgetLabel}", Toast.LENGTH_SHORT).show()
-            } else {
-                runCatching { appWidgetHost.deleteAppWidgetId(id) }
-            }
-        }
-        pendingWidgetEntry = null
-        pendingWidgetId = -1
+    fun addCommittedWidget(entry: WidgetProviderEntry, id: Int) {
+        prefs.addHomeWidget(
+            appWidgetId = id,
+            packageName = entry.packageName,
+            label = entry.widgetLabel,
+            preferredPage = pagerState.currentPage,
+            colSpan = entry.defaultColSpan,
+            rowSpan = entry.defaultRowSpan,
+            explicitRow = emptySpaceSlot?.row,
+            explicitCol = emptySpaceSlot?.col
+        )
+        homeItems = prefs.homeItems()
+        prefsTick++
         emptySpaceSlot = null
+        Toast.makeText(context, "Added ${entry.widgetLabel}", Toast.LENGTH_SHORT).show()
     }
 
     fun finishWidgetPlacement(entry: WidgetProviderEntry, id: Int) {
         val cfg = entry.providerInfo.configure
         if (cfg != null) {
-            pendingWidgetEntry = entry
-            pendingWidgetId = id
-            val intent = Intent(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE).apply {
-                component = cfg
-                putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
-            }
-            runCatching { widgetConfigureLauncher.launch(intent) }.onFailure {
-                prefs.addHomeWidget(id, entry.packageName, entry.widgetLabel, pagerState.currentPage, entry.defaultColSpan, entry.defaultRowSpan)
-                homeItems = prefs.homeItems()
-                prefsTick++
+            onLaunchWidgetConfigure(id) { configured ->
+                if (configured) {
+                    addCommittedWidget(entry, id)
+                } else {
+                    runCatching { appWidgetHost.deleteAppWidgetId(id) }
+                    emptySpaceSlot = null
+                    Toast.makeText(context, "Widget setup cancelled", Toast.LENGTH_SHORT).show()
+                }
             }
         } else {
-            prefs.addHomeWidget(
-                appWidgetId = id,
-                packageName = entry.packageName,
-                label = entry.widgetLabel,
-                preferredPage = pagerState.currentPage,
-                colSpan = entry.defaultColSpan,
-                rowSpan = entry.defaultRowSpan,
-                explicitRow = emptySpaceSlot?.row,
-                explicitCol = emptySpaceSlot?.col
-            )
-            homeItems = prefs.homeItems()
-            prefsTick++
-            emptySpaceSlot = null
-            Toast.makeText(context, "Added ${entry.widgetLabel}", Toast.LENGTH_SHORT).show()
+            addCommittedWidget(entry, id)
         }
     }
 
@@ -434,21 +455,35 @@ private fun HomeScreen(
     ) { res ->
         val entry = pendingWidgetEntry
         val id = pendingWidgetId
+        pendingWidgetEntry = null
+        pendingWidgetId = -1
         if (entry != null && id != -1 && res.resultCode == Activity.RESULT_OK) {
             finishWidgetPlacement(entry, id)
         } else {
             if (id != -1) runCatching { appWidgetHost.deleteAppWidgetId(id) }
-            pendingWidgetEntry = null
-            pendingWidgetId = -1
+            Toast.makeText(context, "Widget permission denied", Toast.LENGTH_SHORT).show()
         }
     }
 
     fun requestAddWidget(entry: WidgetProviderEntry) {
         widgetPickerOpen = false
         val id = runCatching { appWidgetHost.allocateAppWidgetId() }.getOrDefault(-1)
-        if (id == -1) return
+        if (id == -1) {
+            Toast.makeText(context, "Could not allocate widget", Toast.LENGTH_SHORT).show()
+            return
+        }
         val awm = AppWidgetManager.getInstance(context)
-        val allowed = runCatching { awm.bindAppWidgetIdIfAllowed(id, entry.providerInfo.provider) }.getOrDefault(false)
+        val minW = (entry.defaultColSpan * 72).coerceAtLeast(72)
+        val minH = (entry.defaultRowSpan * 72).coerceAtLeast(72)
+        val sizeBundle = Bundle().apply {
+            putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, minW)
+            putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, minH)
+            putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, minW + 64)
+            putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, minH + 64)
+        }
+        val allowed = runCatching {
+            awm.bindAppWidgetIdIfAllowed(id, entry.providerInfo.profile, entry.providerInfo.provider, sizeBundle)
+        }.getOrDefault(false)
         if (allowed) {
             finishWidgetPlacement(entry, id)
         } else {
@@ -457,8 +492,17 @@ private fun HomeScreen(
             val bindIntent = Intent(AppWidgetManager.ACTION_APPWIDGET_BIND).apply {
                 putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
                 putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, entry.providerInfo.provider)
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE, entry.providerInfo.profile)
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_OPTIONS, sizeBundle)
             }
-            widgetBindLauncher.launch(bindIntent)
+            runCatching {
+                widgetBindLauncher.launch(bindIntent)
+            }.onFailure {
+                pendingWidgetEntry = null
+                pendingWidgetId = -1
+                runCatching { appWidgetHost.deleteAppWidgetId(id) }
+                Toast.makeText(context, "Unable to request widget permission", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -493,6 +537,29 @@ private fun HomeScreen(
         }
     }
 
+    DisposableEffect(context) {
+        val la = context.getSystemService(LauncherApps::class.java)
+        val callback = object : LauncherApps.Callback() {
+            override fun onPackageRemoved(packageName: String, user: UserHandle) {
+                scope.launch { apps = loadInstalledApps(context) }
+            }
+            override fun onPackageAdded(packageName: String, user: UserHandle) {
+                scope.launch { apps = loadInstalledApps(context) }
+            }
+            override fun onPackageChanged(packageName: String, user: UserHandle) {
+                scope.launch { apps = loadInstalledApps(context) }
+            }
+            override fun onPackagesAvailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) {
+                scope.launch { apps = loadInstalledApps(context) }
+            }
+            override fun onPackagesUnavailable(packageNames: Array<out String>, user: UserHandle, replacing: Boolean) {
+                scope.launch { apps = loadInstalledApps(context) }
+            }
+        }
+        runCatching { la?.registerCallback(callback, Handler(Looper.getMainLooper())) }
+        onDispose { runCatching { la?.unregisterCallback(callback) } }
+    }
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -503,7 +570,9 @@ private fun HomeScreen(
                     hiddenSet = prefs.hiddenPackages()
                     drawerGrouping = prefs.drawerGrouping
                     contactsPermGranted = hasContactsPermission(context)
-                    scope.launch { apps = loadInstalledApps(context) }
+                    if (apps.isEmpty()) {
+                        scope.launch { apps = loadInstalledApps(context) }
+                    }
                 }
                 Lifecycle.Event.ON_STOP -> {
                     closeDrawer()
@@ -538,17 +607,18 @@ private fun HomeScreen(
 
     LaunchedEffect(drawerTarget, prefsTick) {
         val target = if (drawerTarget) 1f else 0f
+        onUpdateBlur(target)
         if (!drawerTarget) {
             privateUnlocked = false
             selectedDrawerApp = null
-            if (draggingDrawerApp == null) {
-                listState.scrollToItem(0)
-            }
         }
         drawerProgress.animateTo(target, fluixFloatSpring(prefs))
+        if (!drawerTarget && draggingDrawerApp == null &&
+            (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0)
+        ) {
+            listState.scrollToItem(0)
+        }
     }
-
-    LaunchedEffect(drawerProgress.value) { onUpdateBlur(drawerProgress.value.coerceIn(0f, 1f)) }
 
     BackHandler(
         enabled = drawerTarget ||
@@ -605,12 +675,23 @@ private fun HomeScreen(
         }
     }
 
-    val progress = drawerProgress.value
+    val drawerAlphaPref = remember(prefsTick) { prefs.drawerAlpha }
+    val showHomeCanvas by remember {
+        derivedStateOf { drawerProgress.isRunning || !drawerTarget || drawerProgress.value < 0.99f }
+    }
+    val showDrawerSheet by remember {
+        derivedStateOf { drawerTarget || drawerProgress.value > 0.01f }
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = (prefs.drawerAlpha * progress).coerceIn(0f, 1f)))
+            .drawBehind {
+                val p = drawerProgress.value
+                if (p > 0.005f) {
+                    drawRect(Color.Black.copy(alpha = (drawerAlphaPref * p).coerceIn(0f, 1f)))
+                }
+            }
     ) {
         Column(
             modifier = Modifier
@@ -622,7 +703,7 @@ private fun HomeScreen(
                     .fillMaxWidth()
                     .weight(1f)
             ) {
-                if (progress < 0.98f) {
+                if (showHomeCanvas) {
                     HomeCanvasColumn(
                         prefs = prefs,
                         pagerState = pagerState,
@@ -634,7 +715,7 @@ private fun HomeScreen(
                         appWidgetHost = appWidgetHost,
                         iconShape = iconShape,
                         accent = accent,
-                        drawerProgress = progress,
+                        drawerProgressProvider = { drawerProgress.value },
                         movingHomeItem = movingHomeItem,
                         mergingSourceItem = mergingSourceItem,
                         placingDrawerApp = placingDrawerApp,
@@ -745,10 +826,10 @@ private fun HomeScreen(
                     )
                 }
 
-                if (progress > 0.01f) {
+                if (showDrawerSheet) {
                     AppDrawerSheet(
                         listState = listState,
-                        progress = progress,
+                        drawerProgressProvider = { drawerProgress.value },
                         query = query,
                         searchExpanded = drawerSearchExpanded,
                         grouping = drawerGrouping,
@@ -850,8 +931,9 @@ private fun HomeScreen(
         if (dragging != null) {
             val density = LocalDensity.current
             val halfPx = with(density) { 28.dp.toPx() }
+            val dragImg = remember(dragging.icon) { dragging.icon.asImageBitmap() }
             Image(
-                bitmap = dragging.icon.asImageBitmap(),
+                bitmap = dragImg,
                 contentDescription = dragging.label,
                 modifier = Modifier
                     .offset {
@@ -1016,8 +1098,22 @@ private fun HomeScreen(
                     closeDrawer()
                 },
                 onPinShortcut = { sc ->
-                    prefs.addHomeShortcut(sc.packageName, sc.id, sc.label, preferredPage = pagerState.currentPage)
+                    val customPath = sc.icon?.let { bmp ->
+                        saveCustomIconBitmap(
+                            context,
+                            "sc_${sc.packageName}_${sc.id}_${System.currentTimeMillis()}",
+                            bmp
+                        )
+                    }.orEmpty()
+                    prefs.addHomeShortcut(
+                        packageName = sc.packageName,
+                        shortcutId = sc.id,
+                        label = sc.label,
+                        preferredPage = pagerState.currentPage,
+                        customIconPath = customPath
+                    )
                     homeItems = prefs.homeItems()
+                    selectedDrawerApp = null
                     Toast.makeText(context, "Pinned ${sc.label} to Home", Toast.LENGTH_SHORT).show()
                 },
                 onTogglePrivate = {
@@ -1306,7 +1402,7 @@ private fun HomeCanvasColumn(
     appWidgetHost: AppWidgetHost,
     iconShape: Shape,
     accent: Color,
-    drawerProgress: Float,
+    drawerProgressProvider: () -> Float,
     movingHomeItem: HomeItem?,
     mergingSourceItem: HomeItem?,
     placingDrawerApp: AppEntry?,
@@ -1335,8 +1431,9 @@ private fun HomeCanvasColumn(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
-                alpha = (1f - drawerProgress * 1.15f).coerceIn(0f, 1f)
-                val s = 1f - 0.08f * drawerProgress.coerceIn(0f, 1.1f)
+                val dp = drawerProgressProvider()
+                alpha = (1f - dp * 1.15f).coerceIn(0f, 1f)
+                val s = 1f - 0.08f * dp.coerceIn(0f, 1.1f)
                 scaleX = s
                 scaleY = s
             }
@@ -1436,11 +1533,14 @@ private fun HomeCanvasColumn(
                             alpha = pageAlpha
                         }
                 ) {
+                    val pageItems = remember(homeItems, pageIdx) {
+                        homeItems.filter { !it.isDock && it.page == pageIdx }
+                    }
                     HomePageGrid(
                         pageIndex = pageIdx,
                         cols = prefs.homeCols,
                         rows = prefs.homeRows,
-                        pageItems = homeItems.filter { !it.isDock && it.page == pageIdx },
+                        pageItems = pageItems,
                         apps = apps,
                         shortcutIcons = shortcutIcons,
                         badgeCounts = badgeCounts,
@@ -1488,9 +1588,10 @@ private fun HomeCanvasColumn(
             }
 
             if (prefs.dockEnabled) {
+                val dockItems = remember(homeItems) { homeItems.filter { it.isDock } }
                 HomeDockBar(
                     cols = prefs.homeCols,
-                    dockItems = homeItems.filter { it.isDock },
+                    dockItems = dockItems,
                     apps = apps,
                     shortcutIcons = shortcutIcons,
                     badgeCounts = badgeCounts,
@@ -1801,6 +1902,9 @@ private fun HomeGridItemTile(
             ),
         contentAlignment = if (item.type == HomeItemType.WIDGET) Alignment.Center else Alignment.TopCenter
     ) {
+        val itemBitmap = remember(item.id, item.customIconPath, apps, shortcutIcons) {
+            resolveHomeItemBitmap(item, apps, shortcutIcons)
+        }
         when (item.type) {
             HomeItemType.WIDGET -> {
                 val info = remember(item.appWidgetId) {
@@ -1813,9 +1917,7 @@ private fun HomeGridItemTile(
                     Box(modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp))) {
                         AndroidView(
                             factory = { ctx ->
-                                appWidgetHost.createView(ctx, item.appWidgetId, info).apply {
-                                    setAppWidget(item.appWidgetId, info)
-                                }
+                                appWidgetHost.createView(ctx, item.appWidgetId, info)
                             },
                             update = { view ->
                                 runCatching { view.updateAppWidgetSize(null, wDp, hDp, wDp, hDp) }
@@ -1837,7 +1939,7 @@ private fun HomeGridItemTile(
                     }
                 } else {
                     BadgedHomeIcon(
-                        bitmap = resolveHomeItemBitmap(item, apps, shortcutIcons),
+                        bitmap = itemBitmap,
                         label = item.label,
                         iconShape = iconShape,
                         badgeCount = badge,
@@ -1881,7 +1983,7 @@ private fun HomeGridItemTile(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     BadgedHomeIcon(
-                        bitmap = resolveHomeItemBitmap(item, apps, shortcutIcons),
+                        bitmap = itemBitmap,
                         label = item.label,
                         iconShape = iconShape,
                         badgeCount = badge,
@@ -1933,10 +2035,11 @@ private fun BadgedHomeIcon(
     accent: Color,
     sizeDp: Int
 ) {
+    val imageBitmap = remember(bitmap) { bitmap?.asImageBitmap() }
     Box {
-        if (bitmap != null) {
+        if (imageBitmap != null) {
             Image(
-                bitmap = bitmap.asImageBitmap(),
+                bitmap = imageBitmap,
                 contentDescription = label,
                 filterQuality = FilterQuality.High,
                 modifier = Modifier.size(sizeDp.dp).clip(iconShape)
@@ -1999,11 +2102,14 @@ private fun FolderIconPreview(
                     Row(modifier = Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                         for (c in 0..1) {
                             val child = previewChildren.getOrNull(r * 2 + c)
-                            val bmp = child?.let { resolveFolderChildBitmap(it, apps, shortcutIcons) }
+                            val bmp = remember(child?.id, child?.customIconPath, apps, shortcutIcons) {
+                                child?.let { resolveFolderChildBitmap(it, apps, shortcutIcons) }
+                            }
+                            val childImg = remember(bmp) { bmp?.asImageBitmap() }
                             Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                                if (child != null && bmp != null) {
+                                if (child != null && childImg != null) {
                                     Image(
-                                        bitmap = bmp.asImageBitmap(),
+                                        bitmap = childImg,
                                         contentDescription = child.label,
                                         modifier = Modifier.fillMaxSize().clip(CircleShape)
                                     )
@@ -2056,10 +2162,13 @@ private fun ExpandedFolderTile(
                 preview.chunked(cols).forEach { rowKids ->
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         rowKids.forEach { child ->
-                            val bmp = resolveFolderChildBitmap(child, apps, shortcutIcons)
-                            if (bmp != null) {
+                            val bmp = remember(child.id, child.customIconPath, apps, shortcutIcons) {
+                                resolveFolderChildBitmap(child, apps, shortcutIcons)
+                            }
+                            val childImg = remember(bmp) { bmp?.asImageBitmap() }
+                            if (childImg != null) {
                                 Image(
-                                    bitmap = bmp.asImageBitmap(),
+                                    bitmap = childImg,
                                     contentDescription = child.label,
                                     modifier = Modifier.size(28.dp).clip(iconShape)
                                 )
@@ -2076,7 +2185,7 @@ private fun ExpandedFolderTile(
 @Composable
 private fun AppDrawerSheet(
     listState: LazyListState,
-    progress: Float,
+    drawerProgressProvider: () -> Float,
     query: String,
     searchExpanded: Boolean,
     grouping: DrawerGrouping,
@@ -2108,6 +2217,7 @@ private fun AppDrawerSheet(
     onWebSearch: () -> Unit
 ) {
     val cols = prefs.homeCols
+    val currentOnClose by rememberUpdatedState(onCloseDrawer)
     val groupedSections = remember(visibleApps, grouping, query) {
         if (query.isNotBlank() || grouping == DrawerGrouping.FLAT) {
             listOf("" to visibleApps)
@@ -2119,43 +2229,52 @@ private fun AppDrawerSheet(
     }
     val privateRows = remember(privateApps, cols) { privateApps.chunked(cols) }
 
-    val drawerNestedScroll = remember(onCloseDrawer) {
+    val drawerNestedScroll = remember {
         var pullDown = 0f
+        var closedThisGesture = false
+        fun isAtTop(): Boolean =
+            !listState.canScrollBackward ||
+                (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset <= 4)
+
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && available.y > 0f && !listState.canScrollBackward) {
-                    pullDown += available.y
-                    if (pullDown > 68f) {
+                if (source == NestedScrollSource.UserInput) {
+                    if (available.y > 0f && isAtTop()) {
+                        pullDown += available.y
+                        if (!closedThisGesture && pullDown > 36f) {
+                            closedThisGesture = true
+                            pullDown = 0f
+                            currentOnClose()
+                        }
+                        return Offset(0f, available.y)
+                    } else if (available.y < 0f) {
                         pullDown = 0f
-                        onCloseDrawer()
+                        closedThisGesture = false
                     }
-                    return Offset(0f, available.y)
-                } else if (available.y < 0f) {
-                    pullDown = 0f
                 }
                 return Offset.Zero
             }
 
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (source == NestedScrollSource.UserInput && available.y > 0f && !listState.canScrollBackward) {
+                if (source == NestedScrollSource.UserInput && available.y > 0f && isAtTop()) {
                     pullDown += available.y
-                    if (pullDown > 68f) {
+                    if (!closedThisGesture && pullDown > 36f) {
+                        closedThisGesture = true
                         pullDown = 0f
-                        onCloseDrawer()
+                        currentOnClose()
                     }
-                } else if (available.y < 0f) {
-                    pullDown = 0f
                 }
                 return Offset.Zero
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
-                if (!listState.canScrollBackward && available.y > 320f) {
-                    pullDown = 0f
-                    onCloseDrawer()
+                val shouldClose = !closedThisGesture && isAtTop() && available.y > 150f
+                pullDown = 0f
+                closedThisGesture = false
+                if (shouldClose) {
+                    currentOnClose()
                     return available
                 }
-                pullDown = 0f
                 return Velocity.Zero
             }
         }
@@ -2171,9 +2290,10 @@ private fun AppDrawerSheet(
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
-                alpha = progress.coerceIn(0f, 1f)
-                translationY = (1f - progress) * 240f
-                val s = 0.92f + 0.08f * progress
+                val dp = drawerProgressProvider()
+                alpha = dp.coerceIn(0f, 1f)
+                translationY = (1f - dp) * 240f
+                val s = 0.92f + 0.08f * dp
                 scaleX = s
                 scaleY = s
             }
@@ -2184,11 +2304,29 @@ private fun AppDrawerSheet(
                 .fillMaxWidth()
                 .pointerInput(Unit) {
                     var dragY = 0f
+                    var triggered = false
                     detectVerticalDragGestures(
-                        onDragStart = { dragY = 0f },
-                        onVerticalDrag = { _, dy -> dragY += dy },
+                        onDragStart = {
+                            dragY = 0f
+                            triggered = false
+                        },
+                        onVerticalDrag = { _, dy ->
+                            dragY += dy
+                            if (!triggered && dragY > 28f) {
+                                triggered = true
+                                currentOnClose()
+                            }
+                        },
                         onDragEnd = {
-                            if (dragY > 36f) onCloseDrawer()
+                            if (!triggered && dragY > 24f) {
+                                currentOnClose()
+                            }
+                            dragY = 0f
+                            triggered = false
+                        },
+                        onDragCancel = {
+                            dragY = 0f
+                            triggered = false
                         }
                     )
                 }
@@ -2209,6 +2347,14 @@ private fun AppDrawerSheet(
             ) {
                 Text("Apps", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onCloseDrawer, modifier = Modifier.size(34.dp)) {
+                        Icon(
+                            Icons.Default.KeyboardArrowDown,
+                            contentDescription = "Close drawer",
+                            tint = Color.White.copy(alpha = 0.85f),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                     IconButton(onClick = onToggleSearch, modifier = Modifier.size(34.dp)) {
                         Icon(
                             if (searchExpanded) Icons.Default.Close else Icons.Default.Search,
@@ -2451,7 +2597,7 @@ private fun AppGridRow(
         for (idx in 0 until cols) {
             val app = rowApps.getOrNull(idx)
             if (app != null) {
-                var tileRootOffset by remember { mutableStateOf(Offset.Zero) }
+                val coordsHolder = remember { CoordinatesHolder() }
                 var pressed by remember { mutableStateOf(false) }
                 val scale by animateFloatAsState(
                     targetValue = if (pressed) 0.86f else 1f,
@@ -2460,11 +2606,14 @@ private fun AppGridRow(
                 )
                 val badge = if (prefs.notificationBadgesEnabled) badgeCounts[app.packageName] ?: 0 else 0
 
+                fun resolveRootPos(local: Offset): Offset =
+                    coordsHolder.coords?.takeIf { it.isAttached }?.localToRoot(local) ?: local
+
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .weight(1f)
-                        .onGloballyPositioned { tileRootOffset = it.boundsInRoot().topLeft }
+                        .onGloballyPositioned { coordsHolder.coords = it }
                         .graphicsLayer {
                             scaleX = scale
                             scaleY = scale
@@ -2493,7 +2642,7 @@ private fun AppGridRow(
                                     if (!change.pressed) {
                                         pressed = false
                                         if (startedDrag) {
-                                            onDropDragApp(tileRootOffset + change.position)
+                                            onDropDragApp(resolveRootPos(change.position))
                                         } else {
                                             onLongPressApp(app)
                                         }
@@ -2502,10 +2651,10 @@ private fun AppGridRow(
                                     val dist = (change.position - startPos).getDistance()
                                     if (!startedDrag && dist > 26f) {
                                         startedDrag = true
-                                        onStartDragApp(app, tileRootOffset + change.position)
+                                        onStartDragApp(app, resolveRootPos(change.position))
                                     } else if (startedDrag) {
                                         change.consume()
-                                        onMoveDragApp(tileRootOffset + change.position)
+                                        onMoveDragApp(resolveRootPos(change.position))
                                     }
                                 }
                             }

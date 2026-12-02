@@ -12,6 +12,9 @@ import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
 import android.os.Process
@@ -23,7 +26,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -69,17 +71,50 @@ fun shapeForIcon(shape: IconShape): Shape = when (shape) {
 
 private val customIconCache = ConcurrentHashMap<String, Bitmap>()
 
+fun ensureSoftwareBitmap(bmp: Bitmap): Bitmap {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && bmp.config == Bitmap.Config.HARDWARE) {
+        bmp.copy(Bitmap.Config.ARGB_8888, false) ?: bmp
+    } else if (bmp.config != Bitmap.Config.ARGB_8888) {
+        bmp.copy(Bitmap.Config.ARGB_8888, false) ?: bmp
+    } else {
+        bmp
+    }
+}
+
+fun drawableToSoftwareBitmap(drawable: Drawable, sizePx: Int = 256): Bitmap {
+    if (drawable is BitmapDrawable) {
+        val raw = drawable.bitmap
+        if (raw != null && !raw.isRecycled && raw.width > 0 && raw.height > 0) {
+            return ensureSoftwareBitmap(raw)
+        }
+    }
+    val w = drawable.intrinsicWidth.takeIf { it > 0 }?.coerceIn(96, sizePx) ?: sizePx
+    val h = drawable.intrinsicHeight.takeIf { it > 0 }?.coerceIn(96, sizePx) ?: sizePx
+    val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(out)
+    val oldBounds = drawable.copyBounds()
+    drawable.setBounds(0, 0, w, h)
+    drawable.draw(canvas)
+    drawable.bounds = oldBounds
+    return out
+}
+
 fun saveCustomIconBitmap(context: Context, key: String, bitmap: Bitmap): String {
     return runCatching {
         val dir = File(context.filesDir, "custom_icons")
         if (!dir.exists()) dir.mkdirs()
+        val safeBmp = ensureSoftwareBitmap(bitmap)
         val safeName = key.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(80)
         val outFile = File(dir, "$safeName.png")
         FileOutputStream(outFile).use { fos ->
-            bitmap.compress(Bitmap.CompressFormat.PNG, 100, fos)
+            safeBmp.compress(Bitmap.CompressFormat.PNG, 100, fos)
         }
-        customIconCache[outFile.absolutePath] = bitmap
-        outFile.absolutePath
+        if (outFile.exists() && outFile.length() > 0L) {
+            customIconCache[outFile.absolutePath] = safeBmp
+            outFile.absolutePath
+        } else {
+            ""
+        }
     }.getOrDefault("")
 }
 
@@ -365,7 +400,7 @@ suspend fun loadInstalledApps(context: Context): List<AppEntry> = withContext(Di
             .map { info ->
                 val drawable = runCatching { info.getBadgedIcon(dpi) }.getOrNull()
                     ?: runCatching { info.getIcon(0) }.getOrNull()
-                val bmp = runCatching { drawable?.toBitmap(144, 144) }.getOrNull()
+                val bmp = runCatching { drawable?.let { drawableToSoftwareBitmap(it, 144) } }.getOrNull()
                     ?: Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
                 AppEntry(
                     packageName = info.applicationInfo.packageName,
@@ -394,7 +429,10 @@ suspend fun loadAppShortcuts(context: Context, packageName: String): List<Shortc
             .filter { it.isEnabled }
             .take(5)
             .map { info ->
-                val icon = runCatching { la.getShortcutIconDrawable(info, dpi)?.toBitmap(120, 120) }.getOrNull()
+                val drawable = runCatching { la.getShortcutIconDrawable(info, dpi) }.getOrNull()
+                    ?: runCatching { la.getShortcutIconDrawable(info, 0) }.getOrNull()
+                    ?: runCatching { la.getShortcutBadgedIconDrawable(info, dpi) }.getOrNull()
+                val icon = runCatching { drawable?.let { drawableToSoftwareBitmap(it, 192) } }.getOrNull()
                 ShortcutOption(
                     packageName = info.`package`,
                     id = info.id,
@@ -441,11 +479,12 @@ suspend fun loadHomeShortcutIcons(
                     .setQueryFlags(flags)
                 val info = la.getShortcuts(query, Process.myUserHandle())?.firstOrNull()
                 val drawable = info?.let {
-                    la.getShortcutIconDrawable(it, dpi) ?: la.getShortcutBadgedIconDrawable(it, dpi)
+                    runCatching { la.getShortcutIconDrawable(it, dpi) }.getOrNull()
+                        ?: runCatching { la.getShortcutIconDrawable(it, 0) }.getOrNull()
+                        ?: runCatching { la.getShortcutBadgedIconDrawable(it, dpi) }.getOrNull()
                 }
                 if (drawable != null) {
-                    val bmp = drawable.toBitmap(192, 192)
-                    result[item.id] = bmp
+                    result[item.id] = drawableToSoftwareBitmap(drawable, 192)
                 }
             }
         } else if (item.type == HomeItemType.FOLDER) {
@@ -458,9 +497,11 @@ suspend fun loadHomeShortcutIcons(
                         .setQueryFlags(flags)
                     val info = la.getShortcuts(query, Process.myUserHandle())?.firstOrNull()
                     val drawable = info?.let {
-                        la.getShortcutIconDrawable(it, dpi) ?: la.getShortcutBadgedIconDrawable(it, dpi)
+                        runCatching { la.getShortcutIconDrawable(it, dpi) }.getOrNull()
+                            ?: runCatching { la.getShortcutIconDrawable(it, 0) }.getOrNull()
+                            ?: runCatching { la.getShortcutBadgedIconDrawable(it, dpi) }.getOrNull()
                     }
-                    if (drawable != null) result[child.id] = drawable.toBitmap(192, 192)
+                    if (drawable != null) result[child.id] = drawableToSoftwareBitmap(drawable, 192)
                 }
             }
         }
@@ -484,10 +525,10 @@ suspend fun loadInstalledWidgets(
                 pm.getApplicationLabel(ai).toString()
             }.getOrDefault(pkg)
             val widgetLabel = info.loadLabel(pm)?.toString().orEmpty().ifBlank { appLabel }
-            val preview = runCatching {
-                info.loadPreviewImage(context, dpi)?.toBitmap(160, 160)
-                    ?: info.loadIcon(context, dpi)?.toBitmap(120, 120)
-            }.getOrNull()
+            val previewDrawable = runCatching { info.loadPreviewImage(context, dpi) }.getOrNull()
+                ?: runCatching { info.loadIcon(context, dpi) }.getOrNull()
+                ?: runCatching { pm.getApplicationIcon(pkg) }.getOrNull()
+            val preview = runCatching { previewDrawable?.let { drawableToSoftwareBitmap(it, 160) } }.getOrNull()
             val cols = ((info.minWidth + 30) / 70).coerceIn(1, maxCols)
             val rows = ((info.minHeight + 30) / 70).coerceIn(1, maxRows)
             WidgetProviderEntry(

@@ -391,8 +391,9 @@ fun DrawerAppActionSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    val appImage = remember(app.icon) { app.icon.asImageBitmap() }
                     Image(
-                        bitmap = app.icon.asImageBitmap(),
+                        bitmap = appImage,
                         contentDescription = app.label,
                         filterQuality = FilterQuality.High,
                         modifier = Modifier.size(52.dp).clip(iconShape)
@@ -433,8 +434,9 @@ fun DrawerAppActionSheet(
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     if (sc.icon != null) {
+                                        val scImage = remember(sc.icon) { sc.icon.asImageBitmap() }
                                         Image(
-                                            bitmap = sc.icon.asImageBitmap(),
+                                            bitmap = scImage,
                                             contentDescription = sc.label,
                                             modifier = Modifier.size(22.dp).clip(CircleShape)
                                         )
@@ -572,8 +574,9 @@ fun HomeItemActionSheet(
                 )
                 Spacer(Modifier.height(14.dp))
                 if (previewBmp != null) {
+                    val previewImage = remember(previewBmp) { previewBmp.asImageBitmap() }
                     Image(
-                        bitmap = previewBmp.asImageBitmap(),
+                        bitmap = previewImage,
                         contentDescription = item.label,
                         filterQuality = FilterQuality.High,
                         modifier = Modifier.size(56.dp).clip(iconShape)
@@ -776,8 +779,9 @@ fun FolderPopupOverlay(
                                             ) {
                                                 Box {
                                                     if (bmp != null) {
+                                                        val childImage = remember(bmp) { bmp.asImageBitmap() }
                                                         Image(
-                                                            bitmap = bmp.asImageBitmap(),
+                                                            bitmap = childImage,
                                                             contentDescription = child.label,
                                                             filterQuality = FilterQuality.High,
                                                             modifier = Modifier.size(48.dp).clip(iconShape)
@@ -945,8 +949,9 @@ fun WidgetPickerSheet(
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             if (w.preview != null) {
+                                val widgetImage = remember(w.preview) { w.preview.asImageBitmap() }
                                 Image(
-                                    bitmap = w.preview.asImageBitmap(),
+                                    bitmap = widgetImage,
                                     contentDescription = w.widgetLabel,
                                     modifier = Modifier.size(44.dp).clip(RoundedCornerShape(10.dp))
                                 )
@@ -1054,8 +1059,9 @@ fun AddAppPickerSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
+                            val pickerImage = remember(app.icon) { app.icon.asImageBitmap() }
                             Image(
-                                bitmap = app.icon.asImageBitmap(),
+                                bitmap = pickerImage,
                                 contentDescription = app.label,
                                 modifier = Modifier.size(38.dp).clip(iconShape)
                             )
@@ -1301,8 +1307,9 @@ fun RecentAppsSheet(
                                     modifier = Modifier.padding(12.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
+                                    val recentImage = remember(app.icon) { app.icon.asImageBitmap() }
                                     Image(
-                                        bitmap = app.icon.asImageBitmap(),
+                                        bitmap = recentImage,
                                         contentDescription = app.label,
                                         modifier = Modifier.size(48.dp).clip(iconShape)
                                     )
