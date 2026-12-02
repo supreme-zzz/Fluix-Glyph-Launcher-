@@ -7,6 +7,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
 
+const val HOME_GRID_COLS = 5
+const val HOME_GRID_ROWS = 6
+
 enum class AnimStyle(val key: String, val label: String) {
     FLUID("fluid", "Fluid"),
     SOFT("soft", "Soft"),
@@ -45,6 +48,60 @@ enum class TimeBucket(val key: String) {
                 in 17..21 -> EVENING
                 else -> NIGHT
             }
+        }
+    }
+}
+
+enum class HomeItemType(val key: String) {
+    APP("app"),
+    SHORTCUT("shortcut"),
+    WIDGET("widget");
+
+    companion object {
+        fun fromKey(key: String?): HomeItemType =
+            entries.firstOrNull { it.key == key } ?: SHORTCUT
+    }
+}
+
+data class HomeItem(
+    val id: String,
+    val type: HomeItemType,
+    val packageName: String,
+    val componentName: String = "",
+    val shortcutId: String = "",
+    val appWidgetId: Int = -1,
+    val label: String = "",
+    val row: Int = 0,
+    val col: Int = 0
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("type", type.key)
+        put("packageName", packageName)
+        put("componentName", componentName)
+        put("shortcutId", shortcutId)
+        put("appWidgetId", appWidgetId)
+        put("label", label)
+        put("row", row)
+        put("col", col)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): HomeItem? {
+            val id = obj.optString("id", "")
+            val pkg = obj.optString("packageName", "")
+            if (id.isBlank() || pkg.isBlank()) return null
+            return HomeItem(
+                id = id,
+                type = HomeItemType.fromKey(obj.optString("type")),
+                packageName = pkg,
+                componentName = obj.optString("componentName", ""),
+                shortcutId = obj.optString("shortcutId", ""),
+                appWidgetId = obj.optInt("appWidgetId", -1),
+                label = obj.optString("label", ""),
+                row = obj.optInt("row", 0).coerceAtLeast(0),
+                col = obj.optInt("col", 0).coerceIn(0, HOME_GRID_COLS - 1)
+            )
         }
     }
 }
@@ -134,6 +191,151 @@ class Prefs(context: Context) {
         sp.edit().putStringSet("private_packages", emptySet()).apply()
     }
 
+    // ---- Home Grid Items (Apps, Shortcuts, 1x1 Widgets) with Top-Leftmost Placement ----
+
+    fun homeItems(): List<HomeItem> {
+        val raw = sp.getString("home_items_json", null)
+        if (raw != null) {
+            val out = mutableListOf<HomeItem>()
+            runCatching {
+                val arr = JSONArray(raw)
+                for (i in 0 until arr.length()) {
+                    HomeItem.fromJson(arr.getJSONObject(i))?.let(out::add)
+                }
+            }
+            return out.sortedWith(compareBy({ it.row }, { it.col }))
+        }
+        // Migrate legacy pinned_shortcuts_json once if present
+        val legacy = pinnedShortcuts()
+        if (legacy.isEmpty()) return emptyList()
+        val migrated = mutableListOf<HomeItem>()
+        for (pin in legacy) {
+            val (r, c) = findTopLeftAvailableSlot(migrated)
+            migrated += HomeItem(
+                id = "shortcut:${pin.encode()}",
+                type = HomeItemType.SHORTCUT,
+                packageName = pin.packageName,
+                shortcutId = pin.shortcutId,
+                label = pin.shortcutId,
+                row = r,
+                col = c
+            )
+        }
+        saveHomeItems(migrated)
+        return migrated
+    }
+
+    private fun saveHomeItems(items: List<HomeItem>) {
+        val arr = JSONArray()
+        items.forEach { arr.put(it.toJson()) }
+        sp.edit().putString("home_items_json", arr.toString()).apply()
+    }
+
+    fun findTopLeftAvailableSlot(items: List<HomeItem>): Pair<Int, Int> {
+        val occupied = items.map { it.row to it.col }.toSet()
+        for (r in 0 until HOME_GRID_ROWS) {
+            for (c in 0 until HOME_GRID_COLS) {
+                if ((r to c) !in occupied) return r to c
+            }
+        }
+        val nextRow = (items.maxOfOrNull { it.row } ?: (HOME_GRID_ROWS - 1)) + 1
+        return nextRow to 0
+    }
+
+    fun hasHomeApp(componentName: String): Boolean =
+        homeItems().any { it.type == HomeItemType.APP && it.componentName == componentName }
+
+    fun addHomeApp(packageName: String, componentName: String, label: String): Boolean {
+        val current = homeItems().toMutableList()
+        val itemId = "app:$componentName"
+        if (current.any { it.id == itemId }) return false
+        val (r, c) = findTopLeftAvailableSlot(current)
+        current.add(
+            HomeItem(
+                id = itemId,
+                type = HomeItemType.APP,
+                packageName = packageName,
+                componentName = componentName,
+                label = label,
+                row = r,
+                col = c
+            )
+        )
+        saveHomeItems(current)
+        return true
+    }
+
+    fun addHomeShortcut(packageName: String, shortcutId: String, label: String): Boolean {
+        val current = homeItems().toMutableList()
+        val itemId = "shortcut:$packageName\u0001$shortcutId"
+        if (current.any { it.id == itemId }) return false
+        val (r, c) = findTopLeftAvailableSlot(current)
+        current.add(
+            HomeItem(
+                id = itemId,
+                type = HomeItemType.SHORTCUT,
+                packageName = packageName,
+                shortcutId = shortcutId,
+                label = label,
+                row = r,
+                col = c
+            )
+        )
+        saveHomeItems(current)
+        addPinnedShortcut(packageName, shortcutId)
+        return true
+    }
+
+    fun addHomeWidget(appWidgetId: Int, packageName: String, label: String) {
+        val current = homeItems().toMutableList()
+        val itemId = "widget:$appWidgetId"
+        if (current.any { it.id == itemId }) return
+        val (r, c) = findTopLeftAvailableSlot(current)
+        current.add(
+            HomeItem(
+                id = itemId,
+                type = HomeItemType.WIDGET,
+                packageName = packageName,
+                appWidgetId = appWidgetId,
+                label = label,
+                row = r,
+                col = c
+            )
+        )
+        saveHomeItems(current)
+    }
+
+    fun moveHomeItem(itemId: String, targetRow: Int, targetCol: Int) {
+        val current = homeItems().toMutableList()
+        val idx = current.indexOfFirst { it.id == itemId }
+        if (idx < 0) return
+        val safeRow = targetRow.coerceIn(0, HOME_GRID_ROWS - 1)
+        val safeCol = targetCol.coerceIn(0, HOME_GRID_COLS - 1)
+        val occupantIdx = current.indexOfFirst { it.row == safeRow && it.col == safeCol && it.id != itemId }
+        val moving = current[idx]
+        if (occupantIdx >= 0) {
+            val occupant = current[occupantIdx]
+            current[occupantIdx] = occupant.copy(row = moving.row, col = moving.col)
+        }
+        current[idx] = moving.copy(row = safeRow, col = safeCol)
+        saveHomeItems(current)
+    }
+
+    fun removeHomeItem(itemId: String) {
+        val current = homeItems()
+        val target = current.firstOrNull { it.id == itemId }
+        val next = current.filterNot { it.id == itemId }
+        saveHomeItems(next)
+        if (target?.type == HomeItemType.SHORTCUT) {
+            removePinnedShortcut(PinnedEntry(target.packageName, target.shortcutId))
+        }
+    }
+
+    fun clearHomeItems() {
+        saveHomeItems(emptyList())
+        savePins(emptyList())
+    }
+
     fun pinnedShortcuts(): List<PinnedEntry> {
         val raw = sp.getString("pinned_shortcuts_json", "[]") ?: "[]"
         val out = mutableListOf<PinnedEntry>()
@@ -179,7 +381,7 @@ class Prefs(context: Context) {
 
     fun topSuggestions(
         availablePackages: Set<String>,
-        limit: Int = 4,
+        limit: Int = 5,
         bucket: TimeBucket = TimeBucket.current()
     ): List<String> {
         val root = loadUsageJson()
@@ -213,6 +415,9 @@ class Prefs(context: Context) {
         obj.put("iconShape", iconShape.key)
         obj.put("privatePackages", JSONArray(privatePackages().toList()))
         obj.put("pinnedShortcuts", JSONArray(pinnedShortcuts().map { it.encode() }))
+        val homeArr = JSONArray()
+        homeItems().forEach { homeArr.put(it.toJson()) }
+        obj.put("homeItems", homeArr)
         return obj.toString(2)
     }
 
@@ -238,6 +443,14 @@ class Prefs(context: Context) {
         if (obj.has("pinnedShortcuts")) {
             val arr = obj.getJSONArray("pinnedShortcuts")
             sp.edit().putString("pinned_shortcuts_json", arr.toString()).apply()
+        }
+        if (obj.has("homeItems")) {
+            val arr = obj.getJSONArray("homeItems")
+            val imported = mutableListOf<HomeItem>()
+            for (i in 0 until arr.length()) {
+                HomeItem.fromJson(arr.getJSONObject(i))?.let(imported::add)
+            }
+            saveHomeItems(imported)
         }
         true
     }.getOrDefault(false)

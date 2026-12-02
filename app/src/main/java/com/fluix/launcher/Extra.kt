@@ -1,8 +1,11 @@
 package com.fluix.launcher
 
+import android.appwidget.AppWidgetManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.pm.PackageManager
+import android.content.pm.ShortcutManager
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -40,6 +43,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PushPin
@@ -67,6 +71,22 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+
+private data class AccentSwatch(
+    val name: String,
+    val hue: Float,
+    val sat: Float,
+    val color: Color
+)
+
+private val ACCENT_SWATCHES = listOf(
+    AccentSwatch("Mono", 210f, 0f, Color.White),
+    AccentSwatch("Cobalt", 218f, 0.85f, Color(0xFF3B82F6)),
+    AccentSwatch("Emerald", 156f, 0.78f, Color(0xFF10B981)),
+    AccentSwatch("Violet", 262f, 0.80f, Color(0xFF8B5CF6)),
+    AccentSwatch("Amber", 38f, 0.90f, Color(0xFFF59E0B)),
+    AccentSwatch("Rose", 346f, 0.82f, Color(0xFFF43F5E))
+)
 
 fun fluixDurationMs(prefs: Prefs, baseMs: Int = 280): Int {
     if (prefs.lightweightMode || prefs.animStyle == AnimStyle.SHARP) return 130
@@ -112,19 +132,32 @@ fun ShortcutPinningSection(
     isDefaultHome: Boolean,
     onPinsChanged: () -> Unit
 ) {
+    val context = LocalContext.current
     var pinningEnabled by remember { mutableStateOf(prefs.shortcutPinningEnabled) }
-    var pins by remember { mutableStateOf(prefs.pinnedShortcuts()) }
+    var homeItems by remember { mutableStateOf(prefs.homeItems()) }
 
-    SectionCard("Shortcut Pinning") {
+    val shortcutSupported = remember(isDefaultHome) {
+        runCatching {
+            val sm = context.getSystemService(ShortcutManager::class.java)
+            sm?.isRequestPinShortcutSupported == true
+        }.getOrDefault(false)
+    }
+    val widgetSupported = remember(isDefaultHome) {
+        runCatching {
+            AppWidgetManager.getInstance(context).isRequestPinAppWidgetSupported
+        }.getOrDefault(false)
+    }
+
+    SectionCard("Shortcut & Icon Pinning") {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                Text("Enable shortcut pinning", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text("Allow pinning to Home", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                 Text(
-                    "Accept pinned icons and shortcuts from icon changers & apps",
+                    "Accept shortcuts & 1×1 icon widgets from apps like Glyph",
                     color = Color(0xFF9A9AA6),
                     fontSize = 12.sp
                 )
@@ -139,34 +172,40 @@ fun ShortcutPinningSection(
             )
         }
 
-        AnimatedVisibility(
-            visible = !isDefaultHome,
-            enter = fadeIn(fluixTween(prefs)) + expandVertically(fluixTween(prefs)),
-            exit = fadeOut(fluixTween(prefs, 180)) + shrinkVertically(fluixTween(prefs, 180))
+        Spacer(Modifier.height(10.dp))
+        Surface(
+            color = Color(0xFF1A1A20),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Surface(
-                color = Color(0xFF1E1E24),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
-            ) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    "Set Fluix as your default Home app in Home & Launcher so Android routes pin requests to Fluix.",
-                    color = accent,
+                    if (isDefaultHome) {
+                        "System status: Shortcuts ${if (shortcutSupported) "Ready" else "Pending"} · 1×1 Widgets ${if (widgetSupported) "Ready" else "Pending"}"
+                    } else {
+                        "Set Fluix as your default Home app in Home & Launcher so Android routes external pin requests to Fluix."
+                    },
+                    color = if (isDefaultHome && (shortcutSupported || widgetSupported)) accent else Color(0xFF9A9AA6),
                     fontSize = 12.sp,
-                    lineHeight = 17.sp,
-                    modifier = Modifier.padding(12.dp)
+                    lineHeight = 17.sp
+                )
+                Text(
+                    "New apps, shortcuts, and icon widgets automatically fill the top-leftmost open spot on your 5×6 Home grid.",
+                    color = Color(0xFF9A9AA6),
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp
                 )
             }
         }
 
         Spacer(Modifier.height(14.dp))
-        Text("Pinned on Home (${pins.size})", color = Color(0xFF9A9AA6), fontSize = 12.sp)
+        Text("Home Screen Items (${homeItems.size} / ${HOME_GRID_COLS * HOME_GRID_ROWS})", color = Color(0xFF9A9AA6), fontSize = 12.sp)
         Spacer(Modifier.height(8.dp))
 
         AnimatedContent(
-            targetState = pins.isEmpty(),
+            targetState = homeItems.isEmpty(),
             transitionSpec = { fadeIn(fluixTween(prefs)) togetherWith fadeOut(fluixTween(prefs, 160)) },
-            label = "pins_empty_state"
+            label = "home_items_empty"
         ) { isEmpty ->
             if (isEmpty) {
                 Surface(
@@ -181,7 +220,7 @@ fun ShortcutPinningSection(
                     ) {
                         Icon(Icons.Default.PushPin, contentDescription = null, tint = Color(0xFF9A9AA6), modifier = Modifier.size(16.dp))
                         Text(
-                            "No pinned shortcuts yet. Use your icon changer or app 'Add to Home screen' to pin here.",
+                            "No items on Home yet. Long-press any app in your drawer → Add to Home screen, or pin from an icon changer.",
                             color = Color(0xFF9A9AA6),
                             fontSize = 12.sp,
                             lineHeight = 17.sp
@@ -190,33 +229,55 @@ fun ShortcutPinningSection(
                 }
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    pins.forEach { pin ->
+                    homeItems.forEach { item ->
                         Surface(
-                            color = Color(0xFF1B1B20),
+                            color = Color(0xFF1B1B21),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(pin.shortcutId, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                                    Text(pin.packageName, color = Color(0xFF9A9AA6), fontSize = 11.sp)
+                                    Text(
+                                        item.label.ifBlank { item.packageName },
+                                        color = Color.White,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(
+                                        "${item.type.key.uppercase()} · Row ${item.row + 1}, Col ${item.col + 1}",
+                                        color = Color(0xFF9A9AA6),
+                                        fontSize = 11.sp
+                                    )
                                 }
                                 IconButton(
                                     onClick = {
-                                        prefs.removePinnedShortcut(pin)
-                                        pins = prefs.pinnedShortcuts()
+                                        prefs.removeHomeItem(item.id)
+                                        homeItems = prefs.homeItems()
                                         onPinsChanged()
                                     },
                                     modifier = Modifier.size(32.dp)
                                 ) {
-                                    Icon(Icons.Default.Close, contentDescription = "Unpin", tint = Color(0xFF9A9AA6), modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Default.Close, contentDescription = "Remove", tint = Color(0xFF9A9AA6), modifier = Modifier.size(16.dp))
                                 }
                             }
                         }
+                    }
+
+                    Spacer(Modifier.height(4.dp))
+                    OutlinedButton(
+                        onClick = {
+                            prefs.clearHomeItems()
+                            homeItems = emptyList()
+                            onPinsChanged()
+                            Toast.makeText(context, "Cleared Home grid", Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Clear all Home items", color = Color.White)
                     }
                 }
             }
@@ -248,7 +309,7 @@ fun PrivateAppsSection(
         }
         Spacer(Modifier.height(10.dp))
         Text(
-            "Long-press any app inside your Home drawer to move it to Private. Hidden apps disappear from search and suggestions until unlocked with biometrics or device PIN, and re-lock automatically when the drawer closes.",
+            "Long-press any app inside your Home drawer and choose Move to Private. Hidden apps disappear from search and suggestions until unlocked with biometrics or device PIN, and re-lock automatically when the drawer closes.",
             color = Color(0xFF9A9AA6),
             fontSize = 12.sp,
             lineHeight = 18.sp
@@ -292,7 +353,81 @@ fun LookAndMotionSection(
     var blur by remember { mutableIntStateOf(prefs.drawerBlur) }
     var shape by remember { mutableStateOf(prefs.iconShape) }
 
-    SectionCard("Look & Motion") {
+    SectionCard("Accent & Motion") {
+        Text("UI Accent Preset (app icons stay full color)", color = Color(0xFF9A9AA6), fontSize = 12.sp)
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            ACCENT_SWATCHES.forEach { sw ->
+                val selected = (sw.sat == 0f && sat <= 0.02f) ||
+                    (sw.sat > 0f && sat > 0.02f && kotlin.math.abs(hue - sw.hue) < 12f)
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.clickable {
+                        hue = sw.hue
+                        sat = sw.sat
+                        prefs.accentHue = sw.hue
+                        prefs.accentSaturation = sw.sat
+                        onAccentChanged()
+                    }
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(sw.color)
+                            .border(
+                                width = if (selected) 2.dp else 1.dp,
+                                color = if (selected) Color.White else Color.White.copy(alpha = 0.25f),
+                                shape = CircleShape
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (selected) {
+                            Icon(
+                                Icons.Default.Check,
+                                contentDescription = sw.name,
+                                tint = Color.Black,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        sw.name,
+                        color = if (selected) Color.White else Color(0xFF9A9AA6),
+                        fontSize = 10.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        Slider(
+            value = hue,
+            onValueChange = {
+                hue = it
+                prefs.accentHue = it
+                onAccentChanged()
+            },
+            valueRange = 0f..360f,
+            colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent)
+        )
+        Slider(
+            value = sat,
+            onValueChange = {
+                sat = it
+                prefs.accentSaturation = it
+                onAccentChanged()
+            },
+            valueRange = 0f..1f,
+            colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent)
+        )
+
+        Spacer(Modifier.height(10.dp))
         Text("Animation style", color = Color(0xFF9A9AA6), fontSize = 12.sp)
         Spacer(Modifier.height(6.dp))
         FlowRow(
@@ -325,7 +460,7 @@ fun LookAndMotionSection(
                             scaleX = scale
                             scaleY = scale
                         }
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(bgColor)
                         .clickable(interactionSource = interaction, indication = null) {
                             style = item
@@ -370,39 +505,7 @@ fun LookAndMotionSection(
             })
         }
 
-        Spacer(Modifier.height(12.dp))
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(
-                modifier = Modifier
-                    .size(20.dp)
-                    .clip(CircleShape)
-                    .background(accent)
-                    .border(1.dp, Color(0xFF3F3F46), CircleShape)
-            )
-            Text("Accent color (app icons stay full color)", color = Color.White, fontSize = 13.sp)
-        }
-        Slider(
-            value = hue,
-            onValueChange = {
-                hue = it
-                prefs.accentHue = it
-                onAccentChanged()
-            },
-            valueRange = 0f..360f,
-            colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent)
-        )
-        Slider(
-            value = sat,
-            onValueChange = {
-                sat = it
-                prefs.accentSaturation = it
-                onAccentChanged()
-            },
-            valueRange = 0f..1f,
-            colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent)
-        )
-
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(10.dp))
         Text("Drawer opacity (${(alpha * 100).toInt()}%)", color = Color.White, fontSize = 13.sp)
         Slider(
             value = alpha,
@@ -458,7 +561,7 @@ fun LookAndMotionSection(
                             scaleX = scale
                             scaleY = scale
                         }
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(bgColor)
                         .clickable(interactionSource = interaction, indication = null) {
                             shape = item
@@ -510,11 +613,13 @@ fun BackupSection(prefs: Prefs, onRestored: () -> Unit) {
 @Composable
 fun SectionCard(title: String, content: @Composable () -> Unit) {
     Surface(
-        color = Color(0xFF141417),
-        shape = RoundedCornerShape(16.dp),
-        modifier = Modifier.fillMaxWidth()
+        color = Color(0xFF141418),
+        shape = RoundedCornerShape(20.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(20.dp))
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(modifier = Modifier.padding(18.dp)) {
             Text(title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(12.dp))
             content()

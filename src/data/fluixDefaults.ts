@@ -58,6 +58,7 @@ export const DEFAULT_PREFS: FluixPrefs = {
   drawerBlur: 22,
   iconShape: 'squircle',
   privatePackages: ['org.thoughtcrime.securesms', 'com.authenticator.vault', 'com.bank.mobile'],
+  homeItems: [],
   pinnedShortcuts: [],
   usageCounts: {
     night: {

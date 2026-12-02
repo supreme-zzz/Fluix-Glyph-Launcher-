@@ -3,6 +3,27 @@ export type IconShape = 'circle' | 'squircle' | 'square';
 export type TimeBucket = 'night' | 'morning' | 'afternoon' | 'evening';
 export type WallpaperId = 'alpine' | 'concrete' | 'oled';
 
+export interface HomeGridItem {
+  id: string;
+  type: 'app' | 'shortcut' | 'widget';
+  packageName: string;
+  shortcutId?: string;
+  label: string;
+  iconKey: string;
+  customTint?: string;
+  row: number;
+  col: number;
+}
+
+export interface PinnedShortcut {
+  id: string;
+  packageName: string;
+  shortcutId: string;
+  label: string;
+  iconKey: string;
+  customTint?: string;
+}
+
 export interface FluixPrefs {
   isDefaultLauncher: boolean;
   shortcutPinningEnabled: boolean;
@@ -15,17 +36,9 @@ export interface FluixPrefs {
   drawerBlur: number; // 0 to 36 (Android 12+)
   iconShape: IconShape;
   privatePackages: string[];
+  homeItems: HomeGridItem[];
   pinnedShortcuts: PinnedShortcut[];
   usageCounts: Record<TimeBucket, Record<string, number>>;
-}
-
-export interface PinnedShortcut {
-  id: string;
-  packageName: string;
-  shortcutId: string;
-  label: string;
-  iconKey: string;
-  customTint?: string;
 }
 
 export interface AndroidAppItem {
