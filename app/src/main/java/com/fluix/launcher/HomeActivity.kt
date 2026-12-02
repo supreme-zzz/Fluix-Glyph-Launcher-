@@ -458,7 +458,9 @@ private fun HomeScreen(
         if (!drawerTarget) {
             privateUnlocked = false
             selectedDrawerApp = null
-            listState.scrollToItem(0)
+            if (draggingDrawerApp == null) {
+                listState.scrollToItem(0)
+            }
         }
         if (prefs.lightweightMode || prefs.animStyle == AnimStyle.SHARP) {
             drawerProgress.animateTo(target, tween(130))
@@ -1287,6 +1289,7 @@ private fun HomeSearchBar(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun HomeCanvasColumn(
     prefs: Prefs,
@@ -1939,7 +1942,7 @@ private fun FolderIconPreview(
                             val child = previewChildren.getOrNull(r * 2 + c)
                             val bmp = child?.let { resolveFolderChildBitmap(it, apps, shortcutIcons) }
                             Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                                if (bmp != null) {
+                                if (child != null && bmp != null) {
                                     Image(
                                         bitmap = bmp.asImageBitmap(),
                                         contentDescription = child.label,
