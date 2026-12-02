@@ -3,7 +3,7 @@ export type IconShape = 'circle' | 'squircle' | 'square';
 export type TimeBucket = 'night' | 'morning' | 'afternoon' | 'evening';
 export type WallpaperId = 'alpine' | 'concrete' | 'oled';
 export type SwipeDownAction = 'notifications' | 'search';
-export type DrawerGrouping = 'alpha' | 'categories';
+export type DrawerGrouping = 'flat' | 'categories';
 
 export interface HomeFolderChild {
   id: string;

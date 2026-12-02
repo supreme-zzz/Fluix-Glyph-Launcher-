@@ -5,16 +5,16 @@ import android.appwidget.AppWidgetManager
 import android.content.Intent
 import android.content.pm.LauncherApps
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.os.Bundle
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.RemoteViews
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -39,10 +39,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,18 +48,24 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.res.ResourcesCompat
 import androidx.core.graphics.drawable.toBitmap
+import kotlinx.coroutines.launch
+import java.util.UUID
 
 private data class PendingPinPreview(
     val title: String,
     val subtitle: String,
     val sizeTag: String,
     val icon: Bitmap?,
-    val isWidget: Boolean
+    val remoteViews: RemoteViews? = null,
+    val isWidget: Boolean = false
 )
 
 class PinActivity : ComponentActivity() {
@@ -92,16 +96,26 @@ class PinActivity : ComponentActivity() {
                         finish()
                         return
                     }
+                    val targetIntent = info.intent ?: info.intents?.lastOrNull()
+                    val targetUri = targetIntent?.toUri(Intent.URI_INTENT_SCHEME).orEmpty()
+                    val targetPkg = targetIntent?.component?.packageName
+                        ?: targetIntent?.`package`
+                        ?: info.`package`
+
                     val appLabel = runCatching {
-                        val ai = packageManager.getApplicationInfo(info.`package`, 0)
+                        val ai = packageManager.getApplicationInfo(targetPkg, 0)
                         packageManager.getApplicationLabel(ai).toString()
-                    }.getOrNull() ?: info.`package`
+                    }.getOrNull() ?: targetPkg
+
                     val label = info.shortLabel?.toString()?.takeIf { it.isNotBlank() }
                         ?: info.longLabel?.toString()?.takeIf { it.isNotBlank() }
                         ?: appLabel
+
                     val bmp = runCatching {
-                        launcherApps?.getShortcutIconDrawable(info, dpi)?.toBitmap(192, 192)
-                            ?: packageManager.getApplicationIcon(info.`package`).toBitmap(192, 192)
+                        launcherApps?.getShortcutIconDrawable(info, dpi)?.toBitmap(256, 256)
+                            ?: launcherApps?.getShortcutBadgedIconDrawable(info, dpi)?.toBitmap(256, 256)
+                            ?: targetIntent?.component?.let { packageManager.getActivityIcon(it) }?.toBitmap(256, 256)
+                            ?: packageManager.getApplicationIcon(targetPkg).toBitmap(256, 256)
                     }.getOrNull()
 
                     showDynamicConfirmation(
@@ -115,7 +129,18 @@ class PinActivity : ComponentActivity() {
                         ),
                         onConfirm = {
                             if (runCatching { request.accept() }.getOrDefault(false)) {
-                                prefs.addHomeShortcut(info.`package`, info.id, label)
+                                val iconPath = if (bmp != null) {
+                                    saveCustomIconBitmap(this, "sc_${info.`package`}_${info.id}", bmp)
+                                } else {
+                                    ""
+                                }
+                                prefs.addHomeShortcut(
+                                    packageName = info.`package`,
+                                    shortcutId = info.id,
+                                    label = label,
+                                    shortcutIntentUri = targetUri,
+                                    customIconPath = iconPath
+                                )
                                 Toast.makeText(this, "Added $label to Home", Toast.LENGTH_SHORT).show()
                             }
                             finish()
@@ -134,10 +159,18 @@ class PinActivity : ComponentActivity() {
                     val providerPkg = provider.provider.packageName
                     val label = provider.loadLabel(packageManager)?.toString()?.takeIf { it.isNotBlank() }
                         ?: "Widget"
-                    val bmp = runCatching {
-                        provider.loadIcon(this, dpi)?.toBitmap(192, 192)
-                            ?: provider.loadPreviewImage(this, dpi)?.toBitmap(192, 192)
-                            ?: packageManager.getApplicationIcon(providerPkg).toBitmap(192, 192)
+
+                    @Suppress("DEPRECATION")
+                    val previewRv = runCatching {
+                        request.extras?.getParcelable<RemoteViews>(AppWidgetManager.EXTRA_APPWIDGET_PREVIEW)
+                            ?: request.extras?.getParcelable<RemoteViews>("appWidgetPreview")
+                    }.getOrNull()
+
+                    val rvBitmap = previewRv?.let { renderRemoteViewsBitmap(it) }
+                    val bmp = rvBitmap ?: runCatching {
+                        provider.loadPreviewImage(this, dpi)?.toBitmap(256, 256)
+                            ?: provider.loadIcon(this, dpi)?.toBitmap(256, 256)
+                            ?: packageManager.getApplicationIcon(providerPkg).toBitmap(256, 256)
                     }.getOrNull()
 
                     showDynamicConfirmation(
@@ -147,6 +180,7 @@ class PinActivity : ComponentActivity() {
                             subtitle = providerPkg,
                             sizeTag = "1 × 1",
                             icon = bmp,
+                            remoteViews = previewRv,
                             isWidget = true
                         ),
                         onConfirm = {
@@ -158,12 +192,18 @@ class PinActivity : ComponentActivity() {
                             }
                             val accepted = runCatching { request.accept(options) }.getOrDefault(false)
                             if (accepted && allocatedWidgetId != -1) {
+                                val iconPath = if (bmp != null) {
+                                    saveCustomIconBitmap(this, "wg_$allocatedWidgetId", bmp)
+                                } else {
+                                    ""
+                                }
                                 prefs.addHomeWidget(
                                     appWidgetId = allocatedWidgetId,
                                     packageName = providerPkg,
                                     label = label,
                                     colSpan = 1,
-                                    rowSpan = 1
+                                    rowSpan = 1,
+                                    customIconPath = iconPath
                                 )
                                 Toast.makeText(this, "Added $label to Home", Toast.LENGTH_SHORT).show()
                             } else if (allocatedWidgetId != -1) {
@@ -178,16 +218,34 @@ class PinActivity : ComponentActivity() {
             }
         }
 
-        // Legacy INSTALL_SHORTCUT fallback
+        // Legacy INSTALL_SHORTCUT fallback (preserves custom EXTRA_SHORTCUT_ICON & target Intent)
         @Suppress("DEPRECATION")
         val legacyShortcutIntent = intent.getParcelableExtra<Intent>(Intent.EXTRA_SHORTCUT_INTENT)
         val legacyName = intent.getStringExtra(Intent.EXTRA_SHORTCUT_NAME)
-        val legacyPkg = legacyShortcutIntent?.component?.packageName ?: legacyShortcutIntent?.`package`
-        if (legacyShortcutIntent != null && !legacyPkg.isNullOrBlank()) {
+        val legacyPkg = legacyShortcutIntent?.component?.packageName
+            ?: legacyShortcutIntent?.`package`
+            ?: packageName
+        if (legacyShortcutIntent != null) {
             val label = legacyName?.takeIf { it.isNotBlank() } ?: legacyPkg
-            val bmp = runCatching {
-                packageManager.getApplicationIcon(legacyPkg).toBitmap(192, 192)
+            @Suppress("DEPRECATION")
+            val directIcon = intent.getParcelableExtra<Bitmap>(Intent.EXTRA_SHORTCUT_ICON)
+            @Suppress("DEPRECATION")
+            val iconRes = intent.getParcelableExtra<Intent.ShortcutIconResource>(Intent.EXTRA_SHORTCUT_ICON_RESOURCE)
+            val resBmp = iconRes?.let { res ->
+                runCatching {
+                    val pkgRes = packageManager.getResourcesForApplication(res.packageName)
+                    val id = pkgRes.getIdentifier(res.resourceName, null, null)
+                    if (id != 0) ResourcesCompat.getDrawable(pkgRes, id, null)?.toBitmap(256, 256) else null
+                }.getOrNull()
+            }
+            val bmp = directIcon ?: resBmp ?: runCatching {
+                legacyShortcutIntent.component?.let { packageManager.getActivityIcon(it) }?.toBitmap(256, 256)
+                    ?: packageManager.getApplicationIcon(legacyPkg).toBitmap(256, 256)
             }.getOrNull()
+
+            val targetUri = legacyShortcutIntent.toUri(Intent.URI_INTENT_SCHEME)
+            val legacyId = "legacy_${UUID.randomUUID().toString().take(8)}"
+
             showDynamicConfirmation(
                 prefs = prefs,
                 preview = PendingPinPreview(
@@ -198,10 +256,17 @@ class PinActivity : ComponentActivity() {
                     isWidget = false
                 ),
                 onConfirm = {
-                    prefs.addHomeApp(
+                    val iconPath = if (bmp != null) {
+                        saveCustomIconBitmap(this, "sc_$legacyId", bmp)
+                    } else {
+                        ""
+                    }
+                    prefs.addHomeShortcut(
                         packageName = legacyPkg,
-                        componentName = legacyShortcutIntent.component?.flattenToString() ?: legacyPkg,
-                        label = label
+                        shortcutId = legacyId,
+                        label = label,
+                        shortcutIntentUri = targetUri,
+                        customIconPath = iconPath
                     )
                     Toast.makeText(this, "Added $label to Home", Toast.LENGTH_SHORT).show()
                     finish()
@@ -214,6 +279,21 @@ class PinActivity : ComponentActivity() {
         finish()
     }
 
+    private fun renderRemoteViewsBitmap(rv: RemoteViews): Bitmap? = runCatching {
+        val parent = FrameLayout(this)
+        val view = rv.apply(this, parent)
+        val sizePx = (72 * resources.displayMetrics.density).toInt().coerceIn(96, 320)
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec(sizePx, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(sizePx, View.MeasureSpec.EXACTLY)
+        )
+        view.layout(0, 0, sizePx, sizePx)
+        val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        view.draw(canvas)
+        bitmap
+    }.getOrNull()
+
     private fun showDynamicConfirmation(
         prefs: Prefs,
         preview: PendingPinPreview,
@@ -221,149 +301,170 @@ class PinActivity : ComponentActivity() {
         onCancel: () -> Unit
     ) {
         val accent = prefs.accentColor()
-        val shape: Shape = when (prefs.iconShape) {
-            IconShape.CIRCLE -> CircleShape
-            IconShape.SQUIRCLE -> RoundedCornerShape(22.dp)
-            IconShape.SQUARE -> RoundedCornerShape(8.dp)
-        }
+        val shape: Shape = shapeForIcon(prefs.iconShape)
 
         setContent {
-            var visible by remember { mutableStateOf(false) }
-            LaunchedEffect(Unit) { visible = true }
+            PinConfirmationSheet(
+                prefs = prefs,
+                preview = preview,
+                accent = accent,
+                shape = shape,
+                onConfirm = onConfirm,
+                onCancel = onCancel
+            )
+        }
+    }
+}
 
-            Box(
+@Composable
+private fun PinConfirmationSheet(
+    prefs: Prefs,
+    preview: PendingPinPreview,
+    accent: Color,
+    shape: Shape,
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val anim = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        anim.animateTo(1f, fluixFloatSpring(prefs))
+    }
+
+    fun closeWithAnim(after: () -> Unit) {
+        scope.launch {
+            anim.animateTo(0f, fluixTween(prefs, 160))
+            after()
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.58f * anim.value.coerceIn(0f, 1f)))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = { closeWithAnim(onCancel) }
+            ),
+        contentAlignment = Alignment.BottomCenter
+    ) {
+        Surface(
+            color = Color(0xFF16161B),
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer {
+                    val v = anim.value
+                    alpha = v.coerceIn(0f, 1f)
+                    translationY = (1f - v) * 320f
+                }
+                .border(
+                    1.dp,
+                    Color.White.copy(alpha = 0.12f),
+                    RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+                )
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) {}
+        ) {
+            Column(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = if (visible) 0.58f else 0f))
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onCancel
-                    ),
-                contentAlignment = Alignment.BottomCenter
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                AnimatedVisibility(
-                    visible = visible,
-                    enter = fadeIn(fluixTween(prefs, 220)) +
-                        slideInVertically(fluixTween(prefs, 280)) { it },
-                    exit = fadeOut(fluixTween(prefs, 160)) +
-                        slideOutVertically(fluixTween(prefs, 200)) { it }
+                Box(
+                    modifier = Modifier
+                        .size(width = 36.dp, height = 4.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.22f))
+                )
+                Spacer(Modifier.height(18.dp))
+                Text("Fluix", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Adds to the top-leftmost available spot on your Home screen. Touch & hold anytime to move or remove.",
+                    color = Color(0xFF9A9AA6),
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(22.dp))
+
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(shape)
+                        .background(Color(0xFF22222A)),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Surface(
-                        color = Color(0xFF16161B),
-                        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(
-                                1.dp,
-                                Color.White.copy(alpha = 0.12f),
-                                RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-                            )
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) {}
-                    ) {
-                        Column(
+                    val rv = preview.remoteViews
+                    if (rv != null) {
+                        AndroidView(
+                            factory = { ctx ->
+                                FrameLayout(ctx).apply {
+                                    runCatching {
+                                        addView(rv.apply(ctx, this))
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize().clip(shape)
+                        )
+                    } else if (preview.icon != null) {
+                        Image(
+                            bitmap = preview.icon.asImageBitmap(),
+                            contentDescription = preview.title,
+                            filterQuality = FilterQuality.High,
+                            colorFilter = null,
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .navigationBarsPadding()
-                                .padding(horizontal = 24.dp, vertical = 22.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(width = 36.dp, height = 4.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.22f))
-                            )
-                            Spacer(Modifier.height(18.dp))
-                            Text(
-                                "Fluix",
-                                color = Color.White,
-                                fontSize = 20.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                "Adds to the top-leftmost available spot on your Home screen. Touch & hold anytime to move or remove.",
-                                color = Color(0xFF9A9AA6),
-                                fontSize = 13.sp,
-                                lineHeight = 18.sp,
-                                textAlign = TextAlign.Center
-                            )
-                            Spacer(Modifier.height(22.dp))
+                                .fillMaxSize()
+                                .clip(shape)
+                        )
+                    } else {
+                        FourPointStar(color = Color.White, modifier = Modifier.size(34.dp))
+                    }
+                }
 
-                            Box(
-                                modifier = Modifier
-                                    .size(72.dp)
-                                    .clip(shape)
-                                    .background(Color(0xFF22222A)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (preview.icon != null) {
-                                    Image(
-                                        bitmap = preview.icon.asImageBitmap(),
-                                        contentDescription = preview.title,
-                                        filterQuality = FilterQuality.High,
-                                        colorFilter = null,
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .clip(shape)
-                                    )
-                                } else {
-                                    FourPointStar(color = Color.White, modifier = Modifier.size(34.dp))
-                                }
-                            }
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    preview.title,
+                    color = Color.White,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(preview.sizeTag, color = Color(0xFF9A9AA6), fontSize = 12.sp)
 
-                            Spacer(Modifier.height(12.dp))
-                            Text(
-                                preview.title,
-                                color = Color.White,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                textAlign = TextAlign.Center
-                            )
-                            Spacer(Modifier.height(3.dp))
-                            Text(
-                                preview.sizeTag,
-                                color = Color(0xFF9A9AA6),
-                                fontSize = 12.sp
-                            )
-
-                            Spacer(Modifier.height(24.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Button(
-                                    onClick = onCancel,
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = Color(0xFF272730),
-                                        contentColor = Color.White
-                                    ),
-                                    shape = RoundedCornerShape(999.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                ) {
-                                    Text("Cancel", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                }
-                                Button(
-                                    onClick = onConfirm,
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = accent,
-                                        contentColor = Color.Black
-                                    ),
-                                    shape = RoundedCornerShape(999.dp),
-                                    modifier = Modifier
-                                        .weight(1.45f)
-                                        .height(48.dp)
-                                ) {
-                                    Text("Add to Home screen", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                }
-                            }
-                        }
+                Spacer(Modifier.height(24.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Button(
+                        onClick = { closeWithAnim(onCancel) },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF272730),
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier.weight(1f).height(48.dp)
+                    ) {
+                        Text("Cancel", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    }
+                    Button(
+                        onClick = onConfirm,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = accent,
+                            contentColor = Color.Black
+                        ),
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier.weight(1.45f).height(48.dp)
+                    ) {
+                        Text("Add to Home screen", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }
                 }
             }

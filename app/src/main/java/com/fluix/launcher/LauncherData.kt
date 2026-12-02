@@ -11,6 +11,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Process
@@ -25,6 +26,9 @@ import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
+import java.util.concurrent.ConcurrentHashMap
 
 data class AppEntry(
     val packageName: String,
@@ -63,11 +67,43 @@ fun shapeForIcon(shape: IconShape): Shape = when (shape) {
     IconShape.SQUARE -> RoundedCornerShape(6.dp)
 }
 
+private val customIconCache = ConcurrentHashMap<String, Bitmap>()
+
+fun saveCustomIconBitmap(context: Context, key: String, bitmap: Bitmap): String {
+    return runCatching {
+        val dir = File(context.filesDir, "custom_icons")
+        if (!dir.exists()) dir.mkdirs()
+        val safeName = key.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(80)
+        val outFile = File(dir, "$safeName.png")
+        FileOutputStream(outFile).use { fos ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, fos)
+        }
+        customIconCache[outFile.absolutePath] = bitmap
+        outFile.absolutePath
+    }.getOrDefault("")
+}
+
+fun loadCustomIconBitmap(path: String): Bitmap? {
+    if (path.isBlank()) return null
+    customIconCache[path]?.let { return it }
+    val bmp = runCatching {
+        val f = File(path)
+        if (f.exists()) BitmapFactory.decodeFile(f.absolutePath) else null
+    }.getOrNull()
+    if (bmp != null) {
+        customIconCache[path] = bmp
+    }
+    return bmp
+}
+
 fun resolveHomeItemBitmap(
     item: HomeItem,
     apps: List<AppEntry>,
     shortcutIcons: Map<String, Bitmap>
 ): Bitmap? {
+    if (item.customIconPath.isNotBlank()) {
+        loadCustomIconBitmap(item.customIconPath)?.let { return it }
+    }
     return when (item.type) {
         HomeItemType.APP ->
             apps.firstOrNull { it.componentName == item.componentName }?.icon
@@ -76,7 +112,8 @@ fun resolveHomeItemBitmap(
             shortcutIcons[item.id]
                 ?: apps.firstOrNull { it.packageName == item.packageName }?.icon
         HomeItemType.WIDGET ->
-            apps.firstOrNull { it.packageName == item.packageName }?.icon
+            shortcutIcons[item.id]
+                ?: apps.firstOrNull { it.packageName == item.packageName }?.icon
         HomeItemType.FOLDER -> null
     }
 }
@@ -86,6 +123,9 @@ fun resolveFolderChildBitmap(
     apps: List<AppEntry>,
     shortcutIcons: Map<String, Bitmap>
 ): Bitmap? {
+    if (child.customIconPath.isNotBlank()) {
+        loadCustomIconBitmap(child.customIconPath)?.let { return it }
+    }
     return when (child.type) {
         HomeItemType.SHORTCUT ->
             shortcutIcons[child.id]
@@ -125,7 +165,7 @@ fun launchHomeItem(context: Context, prefs: Prefs, item: HomeItem) {
             }
         }
         HomeItemType.SHORTCUT -> {
-            launchDeepShortcut(context, prefs, item.packageName, item.shortcutId)
+            launchDeepShortcut(context, prefs, item.packageName, item.shortcutId, item.shortcutIntentUri)
         }
         HomeItemType.WIDGET -> {
             val fallback = context.packageManager.getLaunchIntentForPackage(item.packageName) ?: return
@@ -138,7 +178,7 @@ fun launchHomeItem(context: Context, prefs: Prefs, item: HomeItem) {
 
 fun launchFolderChild(context: Context, prefs: Prefs, child: HomeFolderChild) {
     if (child.type == HomeItemType.SHORTCUT) {
-        launchDeepShortcut(context, prefs, child.packageName, child.shortcutId)
+        launchDeepShortcut(context, prefs, child.packageName, child.shortcutId, child.shortcutIntentUri)
         return
     }
     if (child.packageName == context.packageName) {
@@ -167,22 +207,45 @@ fun launchFolderChild(context: Context, prefs: Prefs, child: HomeFolderChild) {
     }
 }
 
-fun launchDeepShortcut(context: Context, prefs: Prefs, packageName: String, shortcutId: String) {
-    val launched = runCatching {
-        val la = context.getSystemService(LauncherApps::class.java)
-        if (la != null) {
-            la.startShortcut(packageName, shortcutId, null, null, Process.myUserHandle())
-            prefs.recordLaunch(packageName)
-            true
-        } else {
-            false
-        }
-    }.getOrDefault(false)
-    if (!launched) {
-        val fallback = context.packageManager.getLaunchIntentForPackage(packageName) ?: return
-        prefs.recordLaunch(packageName)
-        context.startActivity(fallback)
+fun launchDeepShortcut(
+    context: Context,
+    prefs: Prefs,
+    packageName: String,
+    shortcutId: String,
+    shortcutIntentUri: String = ""
+) {
+    val launchedByLauncherApps = if (shortcutId.isNotBlank() && !shortcutId.startsWith("legacy_")) {
+        runCatching {
+            val la = context.getSystemService(LauncherApps::class.java)
+            if (la != null) {
+                la.startShortcut(packageName, shortcutId, null, null, Process.myUserHandle())
+                prefs.recordLaunch(packageName)
+                true
+            } else {
+                false
+            }
+        }.getOrDefault(false)
+    } else {
+        false
     }
+    if (launchedByLauncherApps) return
+
+    if (shortcutIntentUri.isNotBlank()) {
+        val launchedByUri = runCatching {
+            val parsed = Intent.parseUri(shortcutIntentUri, Intent.URI_INTENT_SCHEME).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val targetPkg = parsed.component?.packageName ?: parsed.`package` ?: packageName
+            prefs.recordLaunch(targetPkg)
+            context.startActivity(parsed)
+            true
+        }.getOrDefault(false)
+        if (launchedByUri) return
+    }
+
+    val fallback = context.packageManager.getLaunchIntentForPackage(packageName) ?: return
+    prefs.recordLaunch(packageName)
+    context.startActivity(fallback)
 }
 
 fun launchApp(context: Context, prefs: Prefs, app: AppEntry) {
@@ -312,7 +375,6 @@ suspend fun loadInstalledApps(context: Context): List<AppEntry> = withContext(Di
                     icon = bmp
                 )
             }
-            .sortedBy { it.label.lowercase() }
     }.getOrDefault(emptyList())
 }
 
@@ -349,36 +411,56 @@ suspend fun loadHomeShortcutIcons(
     context: Context,
     items: List<HomeItem>
 ): Map<String, Bitmap> = withContext(Dispatchers.IO) {
-    val la = context.getSystemService(LauncherApps::class.java) ?: return@withContext emptyMap()
-    if (!la.hasShortcutHostPermission()) return@withContext emptyMap()
-    val dpi = context.resources.displayMetrics.densityDpi
     val result = mutableMapOf<String, Bitmap>()
+    for (item in items) {
+        if (item.customIconPath.isNotBlank()) {
+            loadCustomIconBitmap(item.customIconPath)?.let { result[item.id] = it }
+        }
+        if (item.type == HomeItemType.FOLDER) {
+            for (child in item.children) {
+                if (child.customIconPath.isNotBlank()) {
+                    loadCustomIconBitmap(child.customIconPath)?.let { result[child.id] = it }
+                }
+            }
+        }
+    }
+
+    val la = context.getSystemService(LauncherApps::class.java) ?: return@withContext result
+    if (!la.hasShortcutHostPermission()) return@withContext result
+    val dpi = context.resources.displayMetrics.densityDpi
     val flags = LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED or
         LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or
         LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST
 
     for (item in items) {
-        if (item.type == HomeItemType.SHORTCUT) {
+        if (item.type == HomeItemType.SHORTCUT && !result.containsKey(item.id)) {
             runCatching {
                 val query = LauncherApps.ShortcutQuery()
                     .setPackage(item.packageName)
                     .setShortcutIds(listOf(item.shortcutId))
                     .setQueryFlags(flags)
                 val info = la.getShortcuts(query, Process.myUserHandle())?.firstOrNull()
-                val drawable = info?.let { la.getShortcutIconDrawable(it, dpi) }
-                if (drawable != null) result[item.id] = drawable.toBitmap(144, 144)
+                val drawable = info?.let {
+                    la.getShortcutIconDrawable(it, dpi) ?: la.getShortcutBadgedIconDrawable(it, dpi)
+                }
+                if (drawable != null) {
+                    val bmp = drawable.toBitmap(192, 192)
+                    result[item.id] = bmp
+                }
             }
         } else if (item.type == HomeItemType.FOLDER) {
             for (child in item.children) {
-                if (child.type != HomeItemType.SHORTCUT) continue
+                if (child.type != HomeItemType.SHORTCUT || result.containsKey(child.id)) continue
                 runCatching {
                     val query = LauncherApps.ShortcutQuery()
                         .setPackage(child.packageName)
                         .setShortcutIds(listOf(child.shortcutId))
                         .setQueryFlags(flags)
                     val info = la.getShortcuts(query, Process.myUserHandle())?.firstOrNull()
-                    val drawable = info?.let { la.getShortcutIconDrawable(it, dpi) }
-                    if (drawable != null) result[child.id] = drawable.toBitmap(144, 144)
+                    val drawable = info?.let {
+                        la.getShortcutIconDrawable(it, dpi) ?: la.getShortcutBadgedIconDrawable(it, dpi)
+                    }
+                    if (drawable != null) result[child.id] = drawable.toBitmap(192, 192)
                 }
             }
         }

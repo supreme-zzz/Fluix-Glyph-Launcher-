@@ -57,7 +57,7 @@ export const DEFAULT_PREFS: FluixPrefs = {
   notificationBadgesEnabled: true,
   contactsSearchEnabled: true,
   swipeDownAction: 'notifications',
-  drawerGrouping: 'alpha',
+  drawerGrouping: 'flat',
   animStyle: 'fluid',
   animIntensity: 1.0,
   lightweightMode: false,

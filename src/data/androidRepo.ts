@@ -15,6 +15,7 @@ import stringsXml from '../../app/src/main/res/values/strings.xml?raw';
 import themesXml from '../../app/src/main/res/values/themes.xml?raw';
 import icLauncherForegroundXml from '../../app/src/main/res/drawable/ic_launcher_foreground.xml?raw';
 import icLauncherXml from '../../app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml?raw';
+import filePathsXml from '../../app/src/main/res/xml/file_paths.xml?raw';
 import prefsKt from '../../app/src/main/java/com/fluix/launcher/Prefs.kt?raw';
 import pinActivityKt from '../../app/src/main/java/com/fluix/launcher/PinActivity.kt?raw';
 import crashHandlerKt from '../../app/src/main/java/com/fluix/launcher/CrashHandler.kt?raw';
@@ -146,6 +147,13 @@ export const ANDROID_REPO_FILES: RepoFile[] = [
     content: icLauncherXml,
   },
   {
+    path: 'app/src/main/res/xml/file_paths.xml',
+    language: 'xml',
+    category: 'manifest_res',
+    summary: 'FileProvider paths for in-app APK updates (filesDir/updates/)',
+    content: filePathsXml,
+  },
+  {
     path: 'app/src/main/java/com/fluix/launcher/Prefs.kt',
     language: 'kotlin',
     category: 'kotlin',
@@ -177,14 +185,14 @@ export const ANDROID_REPO_FILES: RepoFile[] = [
     path: 'app/src/main/java/com/fluix/launcher/Updater.kt',
     language: 'kotlin',
     category: 'kotlin',
-    summary: 'Animated GitHub OTA updater (version.json + zip-slip safe fluix-web-bundle.zip) + UpdateSection',
+    summary: 'In-app APK downloader + FileProvider installer + OTA bundle updater',
     content: updaterKt,
   },
   {
     path: 'app/src/main/java/com/fluix/launcher/Extra.kt',
     language: 'kotlin',
     category: 'kotlin',
-    summary: 'System motion helpers, monochrome swatches, Shortcut & Icon Pinning diagnostics, Private & Backup sections',
+    summary: 'Expressive spring/tween motion helpers, monochrome swatches, Shortcut & Icon Pinning diagnostics, Private & Backup sections',
     content: extraKt,
   },
   {
@@ -198,14 +206,14 @@ export const ANDROID_REPO_FILES: RepoFile[] = [
     path: 'app/src/main/java/com/fluix/launcher/LauncherData.kt',
     language: 'kotlin',
     category: 'kotlin',
-    summary: 'App/widget/shortcut/contact loaders, categories, uninstall/share/app-info/wallpaper/shade actions',
+    summary: 'App/widget/shortcut/contact loaders, custom icon persistence, intent-URI launching, uninstall/share/app-info actions',
     content: launcherDataKt,
   },
   {
     path: 'app/src/main/java/com/fluix/launcher/HomeOverlays.kt',
     language: 'kotlin',
     category: 'kotlin',
-    summary: 'Empty-space menu, folder popup, widget picker, page overview (pinch), recents, and app icon actions',
+    summary: 'Spring-animated empty-space menu, folder popup, widget picker, page overview (pinch), recents, and app icon actions',
     content: homeOverlaysKt,
   },
   {
@@ -219,7 +227,7 @@ export const ANDROID_REPO_FILES: RepoFile[] = [
     path: 'app/src/main/java/com/fluix/launcher/HomeActivity.kt',
     language: 'kotlin',
     category: 'kotlin',
-    summary: 'Multi-page Home grid, Dock, folders, widgets, drawer A-Z/Categories, drag-to-Home, pinch & swipe gestures',
+    summary: 'Clean Home grid, interactive 1x1 widget host, Dock, swipe-down drawer close, optional drawer search, and dynamic animations',
     content: homeActivityKt,
   },
 ];

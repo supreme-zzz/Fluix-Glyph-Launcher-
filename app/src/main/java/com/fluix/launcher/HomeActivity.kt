@@ -3,13 +3,19 @@ package com.fluix.launcher
 import android.Manifest
 import android.app.Activity
 import android.appwidget.AppWidgetHost
+import android.appwidget.AppWidgetHostView
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -19,12 +25,15 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -132,13 +141,69 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToInt
+
+private class FluixAppWidgetHostView(
+    context: Context,
+    private val onLongPressTrigger: () -> Unit
+) : AppWidgetHostView(context) {
+    private val handler = Handler(Looper.getMainLooper())
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+    private var downX = 0f
+    private var downY = 0f
+    private var longPressed = false
+
+    private val longPressRunnable = Runnable {
+        longPressed = true
+        onLongPressTrigger()
+    }
+
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = ev.x
+                downY = ev.y
+                longPressed = false
+                handler.removeCallbacks(longPressRunnable)
+                handler.postDelayed(longPressRunnable, 500L)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (hypot(ev.x - downX, ev.y - downY) > touchSlop) {
+                    handler.removeCallbacks(longPressRunnable)
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                handler.removeCallbacks(longPressRunnable)
+                if (longPressed) {
+                    longPressed = false
+                    return true
+                }
+            }
+        }
+        return longPressed
+    }
+}
 
 class HomeActivity : FragmentActivity() {
 
     private lateinit var prefs: Prefs
     private var homePressTick by mutableIntStateOf(0)
-    private val appWidgetHost by lazy { AppWidgetHost(applicationContext, 1024) }
+    private var widgetLongPressHandler by mutableStateOf<(Int) -> Unit>({})
+    private val appWidgetHost by lazy {
+        object : AppWidgetHost(applicationContext, 1024) {
+            override fun onCreateView(
+                context: Context,
+                appWidgetId: Int,
+                appWidget: AppWidgetProviderInfo?
+            ): AppWidgetHostView {
+                return FluixAppWidgetHostView(context) {
+                    widgetLongPressHandler(appWidgetId)
+                }
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -151,6 +216,7 @@ class HomeActivity : FragmentActivity() {
                 prefs = prefs,
                 appWidgetHost = appWidgetHost,
                 homePressTick = homePressTick,
+                onRegisterWidgetLongPress = { widgetLongPressHandler = it },
                 onUpdateBlur = { progress -> applyWindowBlur(progress) },
                 onAuthenticatePrivate = { onSuccess -> promptBiometric(onSuccess) }
             )
@@ -159,6 +225,11 @@ class HomeActivity : FragmentActivity() {
 
     override fun onStart() {
         super.onStart()
+        runCatching { appWidgetHost.startListening() }
+    }
+
+    override fun onResume() {
+        super.onResume()
         runCatching { appWidgetHost.startListening() }
     }
 
@@ -213,6 +284,7 @@ private fun HomeScreen(
     prefs: Prefs,
     appWidgetHost: AppWidgetHost,
     homePressTick: Int,
+    onRegisterWidgetLongPress: ((Int) -> Unit) -> Unit,
     onUpdateBlur: (Float) -> Unit,
     onAuthenticatePrivate: (() -> Unit) -> Unit
 ) {
@@ -227,7 +299,7 @@ private fun HomeScreen(
     var apps by remember { mutableStateOf<List<AppEntry>>(emptyList()) }
     var contacts by remember { mutableStateOf<List<ContactEntry>>(emptyList()) }
     var query by remember { mutableStateOf("") }
-    var searchFocused by remember { mutableStateOf(false) }
+    var drawerSearchExpanded by remember { mutableStateOf(false) }
     var drawerTarget by remember { mutableStateOf(false) }
     var quickSettingsOpen by remember { mutableStateOf(false) }
     var emptySpaceSlot by remember { mutableStateOf<GridSlotTarget?>(null) }
@@ -278,6 +350,7 @@ private fun HomeScreen(
 
     val closeDrawer: () -> Unit = {
         drawerTarget = false
+        drawerSearchExpanded = false
         query = ""
         quickSettingsOpen = false
         privateUnlocked = false
@@ -453,6 +526,16 @@ private fun HomeScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    LaunchedEffect(homeItems) {
+        onRegisterWidgetLongPress { widgetId ->
+            val match = homeItems.firstOrNull { it.type == HomeItemType.WIDGET && it.appWidgetId == widgetId }
+            if (match != null) {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                selectedHomeItem = match
+            }
+        }
+    }
+
     LaunchedEffect(drawerTarget, prefsTick) {
         val target = if (drawerTarget) 1f else 0f
         if (!drawerTarget) {
@@ -462,20 +545,10 @@ private fun HomeScreen(
                 listState.scrollToItem(0)
             }
         }
-        if (prefs.lightweightMode || prefs.animStyle == AnimStyle.SHARP) {
-            drawerProgress.animateTo(target, tween(130))
-        } else {
-            val damping = when (prefs.animStyle) {
-                AnimStyle.BOUNCE -> Spring.DampingRatioMediumBouncy
-                AnimStyle.SOFT -> Spring.DampingRatioNoBouncy
-                else -> 0.85f
-            }
-            val stiffness = (Spring.StiffnessMedium / prefs.animIntensity).coerceIn(120f, 1600f)
-            drawerProgress.animateTo(target, spring(dampingRatio = damping, stiffness = stiffness))
-        }
+        drawerProgress.animateTo(target, fluixFloatSpring(prefs))
     }
 
-    LaunchedEffect(drawerProgress.value) { onUpdateBlur(drawerProgress.value) }
+    LaunchedEffect(drawerProgress.value) { onUpdateBlur(drawerProgress.value.coerceIn(0f, 1f)) }
 
     BackHandler(
         enabled = drawerTarget ||
@@ -537,46 +610,19 @@ private fun HomeScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = prefs.drawerAlpha * progress))
+            .background(Color.Black.copy(alpha = (prefs.drawerAlpha * progress).coerceIn(0f, 1f)))
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .systemBarsPadding()
         ) {
-            HomeSearchBar(
-                query = query,
-                searchFocused = searchFocused,
-                drawerOpen = drawerTarget,
-                prefs = prefs,
-                accent = accent,
-                onFocusChanged = { searchFocused = it },
-                onQueryChange = { next ->
-                    query = next
-                    if (next.isNotEmpty() && !drawerTarget) drawerTarget = true
-                },
-                onSubmitSearch = {
-                    val first = visibleApps.firstOrNull()
-                    if (first != null) {
-                        focusManager.clearFocus()
-                        keyboardController?.hide()
-                        launchApp(context, prefs, first)
-                        closeDrawer()
-                    } else if (query.isNotBlank()) {
-                        val url = "https://www.google.com/search?q=" + Uri.encode(query)
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                        closeDrawer()
-                    }
-                },
-                onToggleQuickSettings = { quickSettingsOpen = !quickSettingsOpen }
-            )
-
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
             ) {
-                if (!drawerTarget) {
+                if (progress < 0.98f) {
                     HomeCanvasColumn(
                         prefs = prefs,
                         pagerState = pagerState,
@@ -588,20 +634,26 @@ private fun HomeScreen(
                         appWidgetHost = appWidgetHost,
                         iconShape = iconShape,
                         accent = accent,
-                        homeAlpha = 1f - progress,
+                        drawerProgress = progress,
                         movingHomeItem = movingHomeItem,
                         mergingSourceItem = mergingSourceItem,
                         placingDrawerApp = placingDrawerApp,
                         editHomeMode = editHomeMode,
                         onGridBounds = { gridBounds = it },
                         onDockBounds = { dockBounds = it },
-                        onOpenDrawer = { drawerTarget = true },
+                        onOpenQuickSettings = { quickSettingsOpen = !quickSettingsOpen },
+                        onOpenDrawer = {
+                            drawerSearchExpanded = false
+                            drawerTarget = true
+                        },
                         onSwipeDown = {
                             if (prefs.swipeDownAction == SwipeDownAction.NOTIFICATIONS) {
                                 if (!expandNotificationShade(context)) {
+                                    drawerSearchExpanded = true
                                     drawerTarget = true
                                 }
                             } else {
+                                drawerSearchExpanded = true
                                 drawerTarget = true
                             }
                         },
@@ -698,6 +750,7 @@ private fun HomeScreen(
                         listState = listState,
                         progress = progress,
                         query = query,
+                        searchExpanded = drawerSearchExpanded,
                         grouping = drawerGrouping,
                         suggestions = suggestions,
                         visibleApps = visibleApps,
@@ -710,6 +763,29 @@ private fun HomeScreen(
                         prefs = prefs,
                         accent = accent,
                         iconShape = iconShape,
+                        onToggleSearch = {
+                            drawerSearchExpanded = !drawerSearchExpanded
+                            if (!drawerSearchExpanded) {
+                                query = ""
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
+                            }
+                        },
+                        onQueryChange = { query = it },
+                        onSubmitSearch = {
+                            val first = visibleApps.firstOrNull()
+                            if (first != null) {
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
+                                launchApp(context, prefs, first)
+                                closeDrawer()
+                            } else if (query.isNotBlank()) {
+                                val url = "https://www.google.com/search?q=" + Uri.encode(query)
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                closeDrawer()
+                            }
+                        },
+                        onOpenQuickSettings = { quickSettingsOpen = !quickSettingsOpen },
                         onSetGrouping = { next ->
                             drawerGrouping = next
                             prefs.drawerGrouping = next
@@ -1217,78 +1293,6 @@ private fun handleDropFromDrawer(
     prefs.addHomeApp(dropped.packageName, dropped.componentName, dropped.label, page = currentPage)
 }
 
-@Composable
-private fun HomeSearchBar(
-    query: String,
-    searchFocused: Boolean,
-    drawerOpen: Boolean,
-    prefs: Prefs,
-    accent: Color,
-    onFocusChanged: (Boolean) -> Unit,
-    onQueryChange: (String) -> Unit,
-    onSubmitSearch: () -> Unit,
-    onToggleQuickSettings: () -> Unit
-) {
-    val searchBorderColor by animateColorAsState(
-        targetValue = if (searchFocused || drawerOpen) accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.16f),
-        animationSpec = fluixTween(prefs, 220),
-        label = "search_border"
-    )
-    val searchScale by animateFloatAsState(
-        targetValue = if (searchFocused) 1.01f else 1f,
-        animationSpec = fluixFloatSpring(prefs),
-        label = "search_scale"
-    )
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .graphicsLayer {
-                    scaleX = searchScale
-                    scaleY = searchScale
-                }
-                .clip(RoundedCornerShape(16.dp))
-                .background(Color.Black.copy(alpha = 0.68f))
-                .border(1.dp, searchBorderColor, RoundedCornerShape(16.dp))
-                .padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(Icons.Default.Search, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.size(10.dp))
-            Box(modifier = Modifier.weight(1f)) {
-                if (query.isEmpty()) {
-                    Text("Search apps, contacts, web...", color = Color(0xFF9A9AA6), fontSize = 14.sp)
-                }
-                BasicTextField(
-                    value = query,
-                    onValueChange = onQueryChange,
-                    singleLine = true,
-                    textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
-                    cursorBrush = SolidColor(accent),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                    keyboardActions = KeyboardActions(onGo = { onSubmitSearch() }),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .onFocusChanged { onFocusChanged(it.isFocused) }
-                )
-            }
-            if (query.isNotEmpty()) {
-                IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(28.dp)) {
-                    Icon(Icons.Default.Close, contentDescription = "Clear search", tint = Color(0xFF9A9AA6), modifier = Modifier.size(16.dp))
-                }
-            }
-            IconButton(onClick = onToggleQuickSettings, modifier = Modifier.size(32.dp)) {
-                Icon(Icons.Default.MoreHoriz, contentDescription = "Quick settings", tint = Color.White)
-            }
-        }
-    }
-}
-
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun HomeCanvasColumn(
@@ -1302,13 +1306,14 @@ private fun HomeCanvasColumn(
     appWidgetHost: AppWidgetHost,
     iconShape: Shape,
     accent: Color,
-    homeAlpha: Float,
+    drawerProgress: Float,
     movingHomeItem: HomeItem?,
     mergingSourceItem: HomeItem?,
     placingDrawerApp: AppEntry?,
     editHomeMode: Boolean,
     onGridBounds: (Rect) -> Unit,
     onDockBounds: (Rect) -> Unit,
+    onOpenQuickSettings: () -> Unit,
     onOpenDrawer: () -> Unit,
     onSwipeDown: () -> Unit,
     onPinchOverview: () -> Unit,
@@ -1329,7 +1334,12 @@ private fun HomeCanvasColumn(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .alpha(homeAlpha)
+            .graphicsLayer {
+                alpha = (1f - drawerProgress * 1.15f).coerceIn(0f, 1f)
+                val s = 1f - 0.08f * drawerProgress.coerceIn(0f, 1.1f)
+                scaleX = s
+                scaleY = s
+            }
             .pointerInput(movingHomeItem, mergingSourceItem, placingDrawerApp, editHomeMode) {
                 var totalDragY = 0f
                 detectVerticalDragGestures(
@@ -1337,8 +1347,8 @@ private fun HomeCanvasColumn(
                     onVerticalDrag = { _, dragAmount -> totalDragY += dragAmount },
                     onDragEnd = {
                         if (movingHomeItem == null && mergingSourceItem == null && placingDrawerApp == null && !editHomeMode) {
-                            if (totalDragY < -55f) onOpenDrawer()
-                            else if (totalDragY > 65f) onSwipeDown()
+                            if (totalDragY < -48f) onOpenDrawer()
+                            else if (totalDragY > 60f) onSwipeDown()
                         }
                     }
                 )
@@ -1361,6 +1371,30 @@ private fun HomeCanvasColumn(
             }
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
+            // Clean wallpaper top bar: just a subtle top-right menu button (no search bar on Home)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = onOpenQuickSettings,
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.28f))
+                ) {
+                    Icon(
+                        Icons.Default.MoreHoriz,
+                        contentDescription = "Quick settings",
+                        tint = Color.White.copy(alpha = 0.88f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
             if (activeModeBanner != null) {
                 Surface(
                     color = Color(0xFF16161C),
@@ -1390,26 +1424,39 @@ private fun HomeCanvasColumn(
                     .weight(1f)
                     .onGloballyPositioned { onGridBounds(it.boundsInRoot()) }
             ) { pageIdx ->
-                HomePageGrid(
-                    pageIndex = pageIdx,
-                    cols = prefs.homeCols,
-                    rows = prefs.homeRows,
-                    pageItems = homeItems.filter { !it.isDock && it.page == pageIdx },
-                    apps = apps,
-                    shortcutIcons = shortcutIcons,
-                    badgeCounts = badgeCounts,
-                    appWidgetHost = appWidgetHost,
-                    iconShape = iconShape,
-                    prefs = prefs,
-                    accent = accent,
-                    isHighlightMode = movingHomeItem != null || placingDrawerApp != null || mergingSourceItem != null,
-                    isEditMode = editHomeMode,
-                    selectedMoveId = movingHomeItem?.id ?: mergingSourceItem?.id,
-                    onLongPressEmpty = { r, c -> onLongPressEmpty(GridSlotTarget(pageIdx, r, c)) },
-                    onTapEmptySlot = { r, c -> onTapEmptySlot(pageIdx, r, c, false) },
-                    onTapItem = onTapHomeItem,
-                    onLongPressItem = onLongPressHomeItem
-                )
+                val pageOffset = (pagerState.currentPage - pageIdx) + pagerState.currentPageOffsetFraction
+                val pageScale = (1f - 0.06f * abs(pageOffset)).coerceIn(0.88f, 1f)
+                val pageAlpha = (1f - 0.35f * abs(pageOffset)).coerceIn(0.4f, 1f)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = pageScale
+                            scaleY = pageScale
+                            alpha = pageAlpha
+                        }
+                ) {
+                    HomePageGrid(
+                        pageIndex = pageIdx,
+                        cols = prefs.homeCols,
+                        rows = prefs.homeRows,
+                        pageItems = homeItems.filter { !it.isDock && it.page == pageIdx },
+                        apps = apps,
+                        shortcutIcons = shortcutIcons,
+                        badgeCounts = badgeCounts,
+                        appWidgetHost = appWidgetHost,
+                        iconShape = iconShape,
+                        prefs = prefs,
+                        accent = accent,
+                        isHighlightMode = movingHomeItem != null || placingDrawerApp != null || mergingSourceItem != null,
+                        isEditMode = editHomeMode,
+                        selectedMoveId = movingHomeItem?.id ?: mergingSourceItem?.id,
+                        onLongPressEmpty = { r, c -> onLongPressEmpty(GridSlotTarget(pageIdx, r, c)) },
+                        onTapEmptySlot = { r, c -> onTapEmptySlot(pageIdx, r, c, false) },
+                        onTapItem = onTapHomeItem,
+                        onLongPressItem = onLongPressHomeItem
+                    )
+                }
             }
 
             if (pageCount > 1) {
@@ -1422,10 +1469,15 @@ private fun HomeCanvasColumn(
                 ) {
                     for (p in 0 until pageCount) {
                         val active = pagerState.currentPage == p
+                        val dotWidth by animateDpAsState(
+                            targetValue = if (active) 18.dp else 6.dp,
+                            animationSpec = fluixTween(prefs, 220),
+                            label = "page_dot_w"
+                        )
                         Box(
                             modifier = Modifier
                                 .padding(horizontal = 4.dp)
-                                .size(width = if (active) 18.dp else 6.dp, height = 6.dp)
+                                .size(width = dotWidth, height = 6.dp)
                                 .clip(CircleShape)
                                 .background(
                                     if (active) accent else Color.White.copy(alpha = 0.32f)
@@ -1716,6 +1768,7 @@ private fun HomeGridItemTile(
     )
     val badge = computeItemBadge(item, badgeCounts, prefs)
 
+    val isWidgetLive = item.type == HomeItemType.WIDGET && !isMoveTarget && !isEditMode
     Box(
         modifier = modifier
             .graphicsLayer {
@@ -1734,11 +1787,17 @@ private fun HomeGridItemTile(
                     Modifier
                 }
             )
-            .combinedClickable(
-                interactionSource = interaction,
-                indication = null,
-                onClick = onTapItem,
-                onLongClick = onLongPressItem
+            .then(
+                if (isWidgetLive) {
+                    Modifier
+                } else {
+                    Modifier.combinedClickable(
+                        interactionSource = interaction,
+                        indication = null,
+                        onClick = onTapItem,
+                        onLongClick = onLongPressItem
+                    )
+                }
             ),
         contentAlignment = if (item.type == HomeItemType.WIDGET) Alignment.Center else Alignment.TopCenter
     ) {
@@ -2019,6 +2078,7 @@ private fun AppDrawerSheet(
     listState: LazyListState,
     progress: Float,
     query: String,
+    searchExpanded: Boolean,
     grouping: DrawerGrouping,
     suggestions: List<AppEntry>,
     visibleApps: List<AppEntry>,
@@ -2031,6 +2091,10 @@ private fun AppDrawerSheet(
     prefs: Prefs,
     accent: Color,
     iconShape: Shape,
+    onToggleSearch: () -> Unit,
+    onQueryChange: (String) -> Unit,
+    onSubmitSearch: () -> Unit,
+    onOpenQuickSettings: () -> Unit,
     onSetGrouping: (DrawerGrouping) -> Unit,
     onRequestContactsPerm: () -> Unit,
     onCallContact: (ContactEntry) -> Unit,
@@ -2043,29 +2107,39 @@ private fun AppDrawerSheet(
     onDropDragApp: (Offset) -> Unit,
     onWebSearch: () -> Unit
 ) {
+    val cols = prefs.homeCols
     val groupedSections = remember(visibleApps, grouping, query) {
-        if (query.isNotBlank()) {
+        if (query.isNotBlank() || grouping == DrawerGrouping.FLAT) {
             listOf("" to visibleApps)
-        } else if (grouping == DrawerGrouping.CATEGORIES) {
+        } else {
             visibleApps.groupBy { it.categoryName }.entries
                 .sortedBy { it.key }
                 .map { it.key to it.value }
-        } else {
-            visibleApps.groupBy { app ->
-                val ch = app.label.firstOrNull()?.uppercaseChar() ?: '#'
-                if (ch in 'A'..'Z') ch.toString() else "#"
-            }.entries.sortedBy { it.key }.map { it.key to it.value }
         }
     }
-    val privateRows = remember(privateApps) { privateApps.chunked(HOME_GRID_COLS) }
+    val privateRows = remember(privateApps, cols) { privateApps.chunked(cols) }
 
     val drawerNestedScroll = remember(onCloseDrawer) {
         var pullDown = 0f
         object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && available.y > 0f && !listState.canScrollBackward) {
+                    pullDown += available.y
+                    if (pullDown > 68f) {
+                        pullDown = 0f
+                        onCloseDrawer()
+                    }
+                    return Offset(0f, available.y)
+                } else if (available.y < 0f) {
+                    pullDown = 0f
+                }
+                return Offset.Zero
+            }
+
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
                 if (source == NestedScrollSource.UserInput && available.y > 0f && !listState.canScrollBackward) {
                     pullDown += available.y
-                    if (pullDown > 130f) {
+                    if (pullDown > 68f) {
                         pullDown = 0f
                         onCloseDrawer()
                     }
@@ -2075,7 +2149,12 @@ private fun AppDrawerSheet(
                 return Offset.Zero
             }
 
-            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (!listState.canScrollBackward && available.y > 320f) {
+                    pullDown = 0f
+                    onCloseDrawer()
+                    return available
+                }
                 pullDown = 0f
                 return Velocity.Zero
             }
@@ -2088,50 +2167,118 @@ private fun AppDrawerSheet(
         label = "priv_bg"
     )
 
-    LazyColumn(
-        state = listState,
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .nestedScroll(drawerNestedScroll)
             .graphicsLayer {
-                alpha = progress
-                translationY = (1f - progress) * 140f
-                val s = 0.96f + 0.04f * progress
+                alpha = progress.coerceIn(0f, 1f)
+                translationY = (1f - progress) * 240f
+                val s = 0.92f + 0.08f * progress
                 scaleX = s
                 scaleY = s
             }
-            .padding(horizontal = 12.dp)
     ) {
-        if (query.isBlank()) {
-            item(key = "grouping_tabs") {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    DrawerGrouping.entries.forEach { mode ->
-                        val active = grouping == mode
-                        Text(
-                            text = mode.label,
-                            color = if (active) Color.Black else Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(if (active) accent else Color(0xFF1D1D24))
-                                .clickable { onSetGrouping(mode) }
-                                .padding(horizontal = 14.dp, vertical = 6.dp)
+        // Drawer Top Drag Handle (swipe down anywhere here closes drawer immediately)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .pointerInput(Unit) {
+                    var dragY = 0f
+                    detectVerticalDragGestures(
+                        onDragStart = { dragY = 0f },
+                        onVerticalDrag = { _, dy -> dragY += dy },
+                        onDragEnd = {
+                            if (dragY > 36f) onCloseDrawer()
+                        }
+                    )
+                }
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(width = 40.dp, height = 4.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.28f))
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Apps", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onToggleSearch, modifier = Modifier.size(34.dp)) {
+                        Icon(
+                            if (searchExpanded) Icons.Default.Close else Icons.Default.Search,
+                            contentDescription = "Search drawer",
+                            tint = if (searchExpanded) accent else Color.White.copy(alpha = 0.85f),
+                            modifier = Modifier.size(18.dp)
                         )
+                    }
+                    IconButton(onClick = onOpenQuickSettings, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Default.MoreHoriz, contentDescription = "Quick settings", tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(18.dp))
                     }
                 }
             }
 
-            if (suggestions.isNotEmpty()) {
+            AnimatedVisibility(
+                visible = searchExpanded,
+                enter = fadeIn(fluixTween(prefs, 200)) + expandVertically(fluixTween(prefs, 220)),
+                exit = fadeOut(fluixTween(prefs, 150)) + shrinkVertically(fluixTween(prefs, 160))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xFF1A1A22))
+                        .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Default.Search, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.size(8.dp))
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (query.isEmpty()) {
+                            Text("Filter apps, contacts, web...", color = Color(0xFF9A9AA6), fontSize = 13.sp)
+                        }
+                        BasicTextField(
+                            value = query,
+                            onValueChange = onQueryChange,
+                            singleLine = true,
+                            textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
+                            cursorBrush = SolidColor(accent),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                            keyboardActions = KeyboardActions(onGo = { onSubmitSearch() }),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(24.dp)) {
+                            Icon(Icons.Default.Close, contentDescription = "Clear", tint = Color(0xFF9A9AA6), modifier = Modifier.size(14.dp))
+                        }
+                    }
+                }
+            }
+        }
+
+        LazyColumn(
+            state = listState,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .nestedScroll(drawerNestedScroll)
+                .padding(horizontal = 12.dp)
+        ) {
+            if (query.isBlank() && suggestions.isNotEmpty()) {
                 item(key = "suggestions_header") {
                     Text("Suggestions", color = Color(0xFF9A9AA6), fontSize = 12.sp, modifier = Modifier.padding(horizontal = 6.dp))
                     Spacer(Modifier.height(6.dp))
                     AppGridRow(
                         rowApps = suggestions,
+                        cols = cols,
                         prefs = prefs,
                         iconShape = iconShape,
                         badgeCounts = badgeCounts,
@@ -2143,151 +2290,154 @@ private fun AppDrawerSheet(
                     )
                 }
             }
-        }
 
-        if (query.isNotBlank() && contactsEnabled) {
-            item(key = "contacts_block") {
-                if (!contactsPermGranted) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color(0xFF18181F))
-                            .clickable(onClick = onRequestContactsPerm)
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(Icons.Default.Contacts, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
-                        Text("Allow Contacts search", color = Color.White, fontSize = 13.sp)
-                    }
-                } else if (contacts.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Contacts", color = Color(0xFF9A9AA6), fontSize = 11.sp, modifier = Modifier.padding(horizontal = 4.dp))
-                        contacts.forEach { c ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(Color(0xFF18181F))
-                                    .clickable { onCallContact(c) }
-                                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column {
-                                    Text(c.name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                                    if (c.phone.isNotBlank()) Text(c.phone, color = Color(0xFF9A9AA6), fontSize = 11.sp)
+            if (query.isNotBlank() && contactsEnabled) {
+                item(key = "contacts_block") {
+                    if (!contactsPermGranted) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0xFF18181F))
+                                .clickable(onClick = onRequestContactsPerm)
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Default.Contacts, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+                            Text("Allow Contacts search", color = Color.White, fontSize = 13.sp)
+                        }
+                    } else if (contacts.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Contacts", color = Color(0xFF9A9AA6), fontSize = 11.sp, modifier = Modifier.padding(horizontal = 4.dp))
+                            contacts.forEach { c ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color(0xFF18181F))
+                                        .clickable { onCallContact(c) }
+                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column {
+                                        Text(c.name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                        if (c.phone.isNotBlank()) Text(c.phone, color = Color(0xFF9A9AA6), fontSize = 11.sp)
+                                    }
+                                    Icon(Icons.Default.Call, contentDescription = "Call", tint = accent, modifier = Modifier.size(18.dp))
                                 }
-                                Icon(Icons.Default.Call, contentDescription = "Call", tint = accent, modifier = Modifier.size(18.dp))
                             }
                         }
                     }
                 }
             }
-        }
 
-        item(key = "private_toggle") {
-            Surface(
-                color = privBg,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp)
-                    .combinedClickable(onClick = onTogglePrivate)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(
-                            if (privateUnlocked) Icons.Default.LockOpen else Icons.Default.Lock,
-                            contentDescription = null,
-                            tint = accent,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text("Private", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                    }
-                    Text(
-                        if (privateUnlocked) "${privateApps.size} unlocked" else "Tap to unlock",
-                        color = Color(0xFF9A9AA6),
-                        fontSize = 12.sp
-                    )
-                }
-            }
-        }
-
-        if (privateUnlocked) {
-            items(privateRows, key = { row -> "priv_" + row.first().componentName }) { rowApps ->
-                AppGridRow(
-                    rowApps = rowApps,
-                    prefs = prefs,
-                    iconShape = iconShape,
-                    badgeCounts = badgeCounts,
-                    onClickApp = onClickApp,
-                    onLongPressApp = onLongPressApp,
-                    onStartDragApp = onStartDragApp,
-                    onMoveDragApp = onMoveDragApp,
-                    onDropDragApp = onDropDragApp
-                )
-            }
-        }
-
-        groupedSections.forEach { (sectionTitle, sectionApps) ->
-            if (sectionTitle.isNotBlank()) {
-                item(key = "sec_$sectionTitle") {
-                    Text(
-                        text = sectionTitle,
-                        color = accent,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                    )
-                }
-            }
-            val rows = sectionApps.chunked(HOME_GRID_COLS)
-            items(rows, key = { row -> "${sectionTitle}_${row.first().componentName}" }) { rowApps ->
-                AppGridRow(
-                    rowApps = rowApps,
-                    prefs = prefs,
-                    iconShape = iconShape,
-                    badgeCounts = badgeCounts,
-                    onClickApp = onClickApp,
-                    onLongPressApp = onLongPressApp,
-                    onStartDragApp = onStartDragApp,
-                    onMoveDragApp = onMoveDragApp,
-                    onDropDragApp = onDropDragApp
-                )
-            }
-        }
-
-        if (query.isNotBlank()) {
-            item(key = "web_search") {
-                Row(
+            item(key = "private_toggle") {
+                Surface(
+                    color = privBg,
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0xFF1A1A22))
-                        .clickable(onClick = onWebSearch)
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        .padding(horizontal = 4.dp)
+                        .combinedClickable(onClick = onTogglePrivate)
                 ) {
-                    Icon(Icons.Default.Public, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
-                    Text("Search Google for \"$query\"", color = accent, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Icon(
+                                if (privateUnlocked) Icons.Default.LockOpen else Icons.Default.Lock,
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text("Private", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        }
+                        Text(
+                            if (privateUnlocked) "${privateApps.size} unlocked" else "Tap to unlock",
+                            color = Color(0xFF9A9AA6),
+                            fontSize = 12.sp
+                        )
+                    }
                 }
             }
-        }
 
-        item(key = "bottom_spacer") { Spacer(Modifier.height(36.dp)) }
+            if (privateUnlocked) {
+                items(privateRows, key = { row -> "priv_" + row.first().componentName }) { rowApps ->
+                    AppGridRow(
+                        rowApps = rowApps,
+                        cols = cols,
+                        prefs = prefs,
+                        iconShape = iconShape,
+                        badgeCounts = badgeCounts,
+                        onClickApp = onClickApp,
+                        onLongPressApp = onLongPressApp,
+                        onStartDragApp = onStartDragApp,
+                        onMoveDragApp = onMoveDragApp,
+                        onDropDragApp = onDropDragApp
+                    )
+                }
+            }
+
+            groupedSections.forEach { (sectionTitle, sectionApps) ->
+                if (sectionTitle.isNotBlank()) {
+                    item(key = "sec_$sectionTitle") {
+                        Text(
+                            text = sectionTitle,
+                            color = accent,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                val rows = sectionApps.chunked(cols)
+                items(rows, key = { row -> "${sectionTitle}_${row.first().componentName}" }) { rowApps ->
+                    AppGridRow(
+                        rowApps = rowApps,
+                        cols = cols,
+                        prefs = prefs,
+                        iconShape = iconShape,
+                        badgeCounts = badgeCounts,
+                        onClickApp = onClickApp,
+                        onLongPressApp = onLongPressApp,
+                        onStartDragApp = onStartDragApp,
+                        onMoveDragApp = onMoveDragApp,
+                        onDropDragApp = onDropDragApp
+                    )
+                }
+            }
+
+            if (query.isNotBlank()) {
+                item(key = "web_search") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFF1A1A22))
+                            .clickable(onClick = onWebSearch)
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Default.Public, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+                        Text("Search Google for \"$query\"", color = accent, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+            }
+
+            item(key = "bottom_spacer") { Spacer(Modifier.height(36.dp)) }
+        }
     }
 }
 
 @Composable
 private fun AppGridRow(
     rowApps: List<AppEntry>,
+    cols: Int,
     prefs: Prefs,
     iconShape: Shape,
     badgeCounts: Map<String, Int>,
@@ -2298,13 +2448,13 @@ private fun AppGridRow(
     onDropDragApp: (Offset) -> Unit
 ) {
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        for (idx in 0 until HOME_GRID_COLS) {
+        for (idx in 0 until cols) {
             val app = rowApps.getOrNull(idx)
             if (app != null) {
                 var tileRootOffset by remember { mutableStateOf(Offset.Zero) }
                 var pressed by remember { mutableStateOf(false) }
                 val scale by animateFloatAsState(
-                    targetValue = if (pressed) 0.9f else 1f,
+                    targetValue = if (pressed) 0.86f else 1f,
                     animationSpec = fluixFloatSpring(prefs),
                     label = "grid_app_scale"
                 )

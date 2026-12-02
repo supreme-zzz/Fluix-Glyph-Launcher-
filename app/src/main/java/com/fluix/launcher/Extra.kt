@@ -24,6 +24,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -90,14 +91,14 @@ private val ACCENT_SWATCHES = listOf(
     AccentSwatch("Rose", 346f, 0.82f, Color(0xFFF43F5E))
 )
 
-fun fluixDurationMs(prefs: Prefs, baseMs: Int = 280): Int {
-    if (prefs.lightweightMode || prefs.animStyle == AnimStyle.SHARP) return 130
+fun fluixDurationMs(prefs: Prefs, baseMs: Int = 300): Int {
+    if (prefs.lightweightMode || prefs.animStyle == AnimStyle.SHARP) return 105
     val styleBase = when (prefs.animStyle) {
-        AnimStyle.SOFT -> (baseMs * 1.35f).toInt()
+        AnimStyle.SOFT -> (baseMs * 1.55f).toInt()
         AnimStyle.BOUNCE -> (baseMs * 1.45f).toInt()
-        else -> baseMs
+        else -> (baseMs * 1.15f).toInt()
     }
-    return (styleBase * prefs.animIntensity).toInt().coerceIn(90, 900)
+    return (styleBase * prefs.animIntensity).toInt().coerceIn(85, 1100)
 }
 
 fun fluixEasing(prefs: Prefs): Easing {
@@ -105,13 +106,13 @@ fun fluixEasing(prefs: Prefs): Easing {
         return CubicBezierEasing(0.2f, 0f, 0f, 1f)
     }
     return when (prefs.animStyle) {
-        AnimStyle.SOFT -> CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
-        AnimStyle.BOUNCE -> CubicBezierEasing(0.34f, 1.32f, 0.64f, 1f)
-        else -> FastOutSlowInEasing
+        AnimStyle.SOFT -> CubicBezierEasing(0.18f, 1f, 0.32f, 1f)
+        AnimStyle.BOUNCE -> CubicBezierEasing(0.34f, 1.42f, 0.64f, 1f)
+        else -> CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
     }
 }
 
-fun <T> fluixTween(prefs: Prefs, baseMs: Int = 280): TweenSpec<T> =
+fun <T> fluixTween(prefs: Prefs, baseMs: Int = 300): TweenSpec<T> =
     tween(durationMillis = fluixDurationMs(prefs, baseMs), easing = fluixEasing(prefs))
 
 fun fluixFloatSpring(prefs: Prefs): SpringSpec<Float> {
@@ -119,11 +120,34 @@ fun fluixFloatSpring(prefs: Prefs): SpringSpec<Float> {
         return spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessHigh)
     }
     val damping = when (prefs.animStyle) {
-        AnimStyle.BOUNCE -> Spring.DampingRatioMediumBouncy
-        AnimStyle.SOFT -> Spring.DampingRatioNoBouncy
-        else -> 0.85f
+        AnimStyle.BOUNCE -> 0.48f
+        AnimStyle.SOFT -> 0.94f
+        else -> 0.76f
     }
-    val stiffness = (Spring.StiffnessMedium / prefs.animIntensity).coerceIn(120f, 1600f)
+    val baseStiff = when (prefs.animStyle) {
+        AnimStyle.SOFT -> 220f
+        AnimStyle.BOUNCE -> 320f
+        else -> 400f
+    }
+    val stiffness = (baseStiff / prefs.animIntensity).coerceIn(90f, 1600f)
+    return spring(dampingRatio = damping, stiffness = stiffness)
+}
+
+fun fluixIntOffsetSpring(prefs: Prefs): SpringSpec<IntOffset> {
+    if (prefs.lightweightMode || prefs.animStyle == AnimStyle.SHARP) {
+        return spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessHigh)
+    }
+    val damping = when (prefs.animStyle) {
+        AnimStyle.BOUNCE -> 0.52f
+        AnimStyle.SOFT -> 0.94f
+        else -> 0.80f
+    }
+    val baseStiff = when (prefs.animStyle) {
+        AnimStyle.SOFT -> 240f
+        AnimStyle.BOUNCE -> 340f
+        else -> 420f
+    }
+    val stiffness = (baseStiff / prefs.animIntensity).coerceIn(100f, 1600f)
     return spring(dampingRatio = damping, stiffness = stiffness)
 }
 
@@ -714,6 +738,38 @@ fun LookAndMotionSection(
             valueRange = 0.3f..2.0f,
             colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent)
         )
+
+        var previewToggle by remember { mutableStateOf(false) }
+        val previewProgress by animateFloatAsState(
+            targetValue = if (previewToggle) 1f else 0f,
+            animationSpec = fluixFloatSpring(prefs),
+            label = "motion_preview"
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color(0xFF1B1B22))
+                .clickable { previewToggle = !previewToggle }
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text("Tap to test ${style.label} motion", color = Color(0xFFD4D4DC), fontSize = 12.sp)
+            Box(
+                modifier = Modifier
+                    .size(22.dp)
+                    .graphicsLayer {
+                        val s = 0.88f + 0.32f * previewProgress
+                        scaleX = s
+                        scaleY = s
+                        translationX = (previewProgress - 0.5f) * 16f
+                    }
+                    .clip(CircleShape)
+                    .background(accent)
+            )
+        }
+        Spacer(Modifier.height(10.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),

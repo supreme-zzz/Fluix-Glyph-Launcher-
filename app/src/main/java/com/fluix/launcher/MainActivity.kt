@@ -101,7 +101,7 @@ private enum class SettingsRoute(val title: String, val subtitle: String) {
     PINNING("Shortcut Pinning", "Icon changers, home items & grid slots"),
     LOOK_MOTION("Look & Motion", "Accent swatches, animations & icon shape"),
     PRIVATE("Private & Hidden", "Biometric vault & hidden drawer apps"),
-    BACKUP_UPDATES("Backup & Updates", "JSON export, OTA notes & APK updates")
+    BACKUP_UPDATES("Backup & Updates", "JSON export, OTA & in-app self-updater")
 }
 
 class MainActivity : ComponentActivity() {
@@ -350,14 +350,14 @@ private fun SettingsHost(
         AnimatedContent(
             targetState = route,
             transitionSpec = {
-                val tweenSpec = fluixTween<IntOffset>(prefs, 280)
-                val fadeSpec = fluixTween<Float>(prefs, 240)
+                val offsetSpec = fluixIntOffsetSpring(prefs)
+                val fadeSpec = fluixTween<Float>(prefs, 220)
                 if (targetState == SettingsRoute.MENU) {
-                    (slideInHorizontally(tweenSpec) { -it / 4 } + fadeIn(fadeSpec)) togetherWith
-                        (slideOutHorizontally(tweenSpec) { it / 3 } + fadeOut(fadeSpec))
+                    (slideInHorizontally(offsetSpec) { -it / 3 } + fadeIn(fadeSpec) + scaleIn(initialScale = 0.96f, animationSpec = fluixFloatSpring(prefs))) togetherWith
+                        (slideOutHorizontally(offsetSpec) { it / 2 } + fadeOut(fadeSpec))
                 } else {
-                    (slideInHorizontally(tweenSpec) { it / 3 } + fadeIn(fadeSpec)) togetherWith
-                        (slideOutHorizontally(tweenSpec) { -it / 4 } + fadeOut(fadeSpec))
+                    (slideInHorizontally(offsetSpec) { it / 2 } + fadeIn(fadeSpec) + scaleIn(initialScale = 0.96f, animationSpec = fluixFloatSpring(prefs))) togetherWith
+                        (slideOutHorizontally(offsetSpec) { -it / 3 } + fadeOut(fadeSpec))
                 }
             },
             modifier = Modifier.weight(1f),
@@ -587,7 +587,7 @@ private fun BentoMenuCard(
 
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(fluixTween(prefs, 240)) + slideInVertically(fluixTween(prefs, 260)) { it / 4 },
+        enter = fadeIn(fluixTween(prefs, 220)) + slideInVertically(fluixIntOffsetSpring(prefs)) { it / 3 },
         modifier = modifier
     ) {
         Surface(
@@ -640,14 +640,14 @@ private fun MainMenuCard(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.97f else 1f,
+        targetValue = if (pressed) 0.95f else 1f,
         animationSpec = fluixFloatSpring(prefs),
         label = "menu_card_scale"
     )
 
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(fluixTween(prefs, 240)) + slideInVertically(fluixTween(prefs, 260)) { it / 4 }
+        enter = fadeIn(fluixTween(prefs, 220)) + slideInVertically(fluixIntOffsetSpring(prefs)) { it / 3 }
     ) {
         Surface(
             color = Color(0xFF141418),

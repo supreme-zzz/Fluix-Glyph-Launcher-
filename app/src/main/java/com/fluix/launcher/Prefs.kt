@@ -45,12 +45,12 @@ enum class SwipeDownAction(val key: String, val label: String) {
 }
 
 enum class DrawerGrouping(val key: String, val label: String) {
-    ALPHABETICAL("alpha", "A–Z"),
+    FLAT("flat", "Standard"),
     CATEGORIES("categories", "Categories");
 
     companion object {
         fun fromKey(key: String?): DrawerGrouping =
-            entries.firstOrNull { it.key == key } ?: ALPHABETICAL
+            entries.firstOrNull { it.key == key } ?: FLAT
     }
 }
 
@@ -91,6 +91,8 @@ data class HomeFolderChild(
     val packageName: String,
     val componentName: String = "",
     val shortcutId: String = "",
+    val shortcutIntentUri: String = "",
+    val customIconPath: String = "",
     val label: String = ""
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
@@ -99,6 +101,8 @@ data class HomeFolderChild(
         put("packageName", packageName)
         put("componentName", componentName)
         put("shortcutId", shortcutId)
+        put("shortcutIntentUri", shortcutIntentUri)
+        put("customIconPath", customIconPath)
         put("label", label)
     }
 
@@ -113,6 +117,8 @@ data class HomeFolderChild(
                 packageName = pkg,
                 componentName = obj.optString("componentName", ""),
                 shortcutId = obj.optString("shortcutId", ""),
+                shortcutIntentUri = obj.optString("shortcutIntentUri", ""),
+                customIconPath = obj.optString("customIconPath", ""),
                 label = obj.optString("label", "")
             )
         }
@@ -125,6 +131,8 @@ data class HomeItem(
     val packageName: String,
     val componentName: String = "",
     val shortcutId: String = "",
+    val shortcutIntentUri: String = "",
+    val customIconPath: String = "",
     val appWidgetId: Int = -1,
     val label: String = "",
     val page: Int = 0,
@@ -141,6 +149,8 @@ data class HomeItem(
         put("packageName", packageName)
         put("componentName", componentName)
         put("shortcutId", shortcutId)
+        put("shortcutIntentUri", shortcutIntentUri)
+        put("customIconPath", customIconPath)
         put("appWidgetId", appWidgetId)
         put("label", label)
         put("page", page)
@@ -174,6 +184,8 @@ data class HomeItem(
                 packageName = pkg,
                 componentName = obj.optString("componentName", ""),
                 shortcutId = obj.optString("shortcutId", ""),
+                shortcutIntentUri = obj.optString("shortcutIntentUri", ""),
+                customIconPath = obj.optString("customIconPath", ""),
                 appWidgetId = obj.optInt("appWidgetId", -1),
                 label = obj.optString("label", ""),
                 page = obj.optInt("page", 0).coerceAtLeast(0),
@@ -250,7 +262,7 @@ class Prefs(context: Context) {
         set(v) = sp.edit().putString("swipe_down_action", v.key).apply()
 
     var drawerGrouping: DrawerGrouping
-        get() = DrawerGrouping.fromKey(sp.getString("drawer_grouping", DrawerGrouping.ALPHABETICAL.key))
+        get() = DrawerGrouping.fromKey(sp.getString("drawer_grouping", DrawerGrouping.FLAT.key))
         set(v) = sp.edit().putString("drawer_grouping", v.key).apply()
 
     var animStyle: AnimStyle
@@ -488,18 +500,33 @@ class Prefs(context: Context) {
         packageName: String,
         shortcutId: String,
         label: String,
-        preferredPage: Int = defaultHomePage
+        preferredPage: Int = defaultHomePage,
+        shortcutIntentUri: String = "",
+        customIconPath: String = ""
     ): Boolean {
         val current = homeItems().toMutableList()
-        val itemId = "shortcut:$packageName\u0001$shortcutId"
-        if (current.any { it.id == itemId }) return false
+        val effectiveId = shortcutId.ifBlank { "sc_${UUID.randomUUID().toString().take(8)}" }
+        val itemId = "shortcut:$packageName\u0001$effectiveId"
+        val existingIdx = current.indexOfFirst { it.id == itemId }
+        if (existingIdx >= 0) {
+            val prev = current[existingIdx]
+            current[existingIdx] = prev.copy(
+                label = label.ifBlank { prev.label },
+                shortcutIntentUri = shortcutIntentUri.ifBlank { prev.shortcutIntentUri },
+                customIconPath = customIconPath.ifBlank { prev.customIconPath }
+            )
+            saveHomeItems(current)
+            return true
+        }
         val slot = findTopLeftAvailableSlot(current, preferredPage = preferredPage)
         current.add(
             HomeItem(
                 id = itemId,
                 type = HomeItemType.SHORTCUT,
                 packageName = packageName,
-                shortcutId = shortcutId,
+                shortcutId = effectiveId,
+                shortcutIntentUri = shortcutIntentUri,
+                customIconPath = customIconPath,
                 label = label,
                 page = slot.page,
                 row = slot.row,
@@ -507,7 +534,7 @@ class Prefs(context: Context) {
             )
         )
         saveHomeItems(current)
-        addPinnedShortcut(packageName, shortcutId)
+        addPinnedShortcut(packageName, effectiveId)
         return true
     }
 
@@ -519,7 +546,8 @@ class Prefs(context: Context) {
         colSpan: Int = 2,
         rowSpan: Int = 2,
         explicitRow: Int? = null,
-        explicitCol: Int? = null
+        explicitCol: Int? = null,
+        customIconPath: String = ""
     ) {
         val current = homeItems().toMutableList()
         val itemId = "widget:$appWidgetId"
@@ -540,6 +568,7 @@ class Prefs(context: Context) {
                 id = itemId,
                 type = HomeItemType.WIDGET,
                 packageName = packageName,
+                customIconPath = customIconPath,
                 appWidgetId = appWidgetId,
                 label = label,
                 page = slot.page,
@@ -610,6 +639,8 @@ class Prefs(context: Context) {
             packageName = source.packageName,
             componentName = source.componentName,
             shortcutId = source.shortcutId,
+            shortcutIntentUri = source.shortcutIntentUri,
+            customIconPath = source.customIconPath,
             label = source.label
         )
 
@@ -629,6 +660,8 @@ class Prefs(context: Context) {
                 packageName = target.packageName,
                 componentName = target.componentName,
                 shortcutId = target.shortcutId,
+                shortcutIntentUri = target.shortcutIntentUri,
+                customIconPath = target.customIconPath,
                 label = target.label
             )
             val newFolder = HomeItem(

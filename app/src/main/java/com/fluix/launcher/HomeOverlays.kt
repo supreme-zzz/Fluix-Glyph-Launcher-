@@ -101,7 +101,7 @@ fun QuickSettingsOverlay(
 ) {
     val context = LocalContext.current
     val anim = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { anim.animateTo(1f, fluixTween(prefs, 200)) }
+    LaunchedEffect(Unit) { anim.animateTo(1f, fluixFloatSpring(prefs)) }
 
     Box(
         modifier = Modifier
@@ -123,8 +123,8 @@ fun QuickSettingsOverlay(
                 .width(228.dp)
                 .graphicsLayer {
                     val v = anim.value
-                    alpha = v
-                    val s = 0.90f + 0.10f * v
+                    alpha = v.coerceIn(0f, 1f)
+                    val s = 0.86f + 0.14f * v
                     scaleX = s
                     scaleY = s
                     transformOrigin = TransformOrigin(1f, 0f)
@@ -187,12 +187,12 @@ fun EmptySpaceMenuSheet(
     onDismiss: () -> Unit
 ) {
     val anim = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { anim.animateTo(1f, fluixTween(prefs, 220)) }
+    LaunchedEffect(Unit) { anim.animateTo(1f, fluixFloatSpring(prefs)) }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.58f * anim.value))
+            .background(Color.Black.copy(alpha = (0.58f * anim.value).coerceIn(0f, 1f)))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -206,8 +206,8 @@ fun EmptySpaceMenuSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .graphicsLayer {
-                    alpha = anim.value
-                    translationY = (1f - anim.value) * 220f
+                    alpha = anim.value.coerceIn(0f, 1f)
+                    translationY = (1f - anim.value) * 260f
                 }
                 .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
@@ -343,7 +343,7 @@ fun DrawerAppActionSheet(
     var shortcuts by remember(app.packageName) { mutableStateOf<List<ShortcutOption>>(emptyList()) }
 
     LaunchedEffect(app.componentName) {
-        anim.animateTo(1f, fluixTween(prefs, 240))
+        anim.animateTo(1f, fluixFloatSpring(prefs))
     }
     LaunchedEffect(app.packageName) {
         shortcuts = loadAppShortcuts(context, app.packageName)
@@ -352,7 +352,7 @@ fun DrawerAppActionSheet(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.64f * anim.value))
+            .background(Color.Black.copy(alpha = (0.64f * anim.value).coerceIn(0f, 1f)))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -366,8 +366,8 @@ fun DrawerAppActionSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .graphicsLayer {
-                    alpha = anim.value
-                    translationY = (1f - anim.value) * 240f
+                    alpha = anim.value.coerceIn(0f, 1f)
+                    translationY = (1f - anim.value) * 280f
                 }
                 .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
@@ -532,12 +532,12 @@ fun HomeItemActionSheet(
 ) {
     val context = LocalContext.current
     val anim = remember(item.id) { Animatable(0f) }
-    LaunchedEffect(item.id) { anim.animateTo(1f, fluixTween(prefs, 240)) }
+    LaunchedEffect(item.id) { anim.animateTo(1f, fluixFloatSpring(prefs)) }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.62f * anim.value))
+            .background(Color.Black.copy(alpha = (0.62f * anim.value).coerceIn(0f, 1f)))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -551,8 +551,8 @@ fun HomeItemActionSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .graphicsLayer {
-                    alpha = anim.value
-                    translationY = (1f - anim.value) * 220f
+                    alpha = anim.value.coerceIn(0f, 1f)
+                    translationY = (1f - anim.value) * 260f
                 }
                 .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
@@ -697,12 +697,12 @@ fun FolderPopupOverlay(
 ) {
     val anim = remember(folder.id) { Animatable(0f) }
     var nameText by remember(folder.id, folder.label) { mutableStateOf(folder.label) }
-    LaunchedEffect(folder.id) { anim.animateTo(1f, fluixTween(prefs, 220)) }
+    LaunchedEffect(folder.id) { anim.animateTo(1f, fluixFloatSpring(prefs)) }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.68f * anim.value))
+            .background(Color.Black.copy(alpha = (0.68f * anim.value).coerceIn(0f, 1f)))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -719,8 +719,8 @@ fun FolderPopupOverlay(
             modifier = Modifier
                 .fillMaxWidth(0.88f)
                 .graphicsLayer {
-                    alpha = anim.value
-                    val s = 0.90f + 0.10f * anim.value
+                    alpha = anim.value.coerceIn(0f, 1f)
+                    val s = 0.84f + 0.16f * anim.value
                     scaleX = s
                     scaleY = s
                 }
@@ -864,7 +864,7 @@ fun WidgetPickerSheet(
     val anim = remember { Animatable(0f) }
 
     LaunchedEffect(Unit) {
-        anim.animateTo(1f, fluixTween(prefs, 220))
+        anim.animateTo(1f, fluixFloatSpring(prefs))
     }
     LaunchedEffect(prefs.homeCols, prefs.homeRows) {
         widgets = loadInstalledWidgets(context, prefs.homeCols, prefs.homeRows)
@@ -881,7 +881,7 @@ fun WidgetPickerSheet(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.65f * anim.value))
+            .background(Color.Black.copy(alpha = (0.65f * anim.value).coerceIn(0f, 1f)))
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss),
         contentAlignment = Alignment.BottomCenter
     ) {
@@ -892,8 +892,8 @@ fun WidgetPickerSheet(
                 .fillMaxWidth()
                 .heightIn(max = 560.dp)
                 .graphicsLayer {
-                    alpha = anim.value
-                    translationY = (1f - anim.value) * 240f
+                    alpha = anim.value.coerceIn(0f, 1f)
+                    translationY = (1f - anim.value) * 280f
                 }
                 .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
@@ -983,7 +983,7 @@ fun AddAppPickerSheet(
 ) {
     var search by remember { mutableStateOf("") }
     val anim = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { anim.animateTo(1f, fluixTween(prefs, 220)) }
+    LaunchedEffect(Unit) { anim.animateTo(1f, fluixFloatSpring(prefs)) }
 
     val filtered = remember(apps, search) {
         if (search.isBlank()) apps else apps.filter { it.label.contains(search, ignoreCase = true) }
@@ -992,7 +992,7 @@ fun AddAppPickerSheet(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.65f * anim.value))
+            .background(Color.Black.copy(alpha = (0.65f * anim.value).coerceIn(0f, 1f)))
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss),
         contentAlignment = Alignment.BottomCenter
     ) {
@@ -1003,8 +1003,8 @@ fun AddAppPickerSheet(
                 .fillMaxWidth()
                 .heightIn(max = 520.dp)
                 .graphicsLayer {
-                    alpha = anim.value
-                    translationY = (1f - anim.value) * 240f
+                    alpha = anim.value.coerceIn(0f, 1f)
+                    translationY = (1f - anim.value) * 280f
                 }
                 .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
@@ -1088,12 +1088,12 @@ fun PageOverviewOverlay(
     onDismiss: () -> Unit
 ) {
     val anim = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { anim.animateTo(1f, fluixTween(prefs, 220)) }
+    LaunchedEffect(Unit) { anim.animateTo(1f, fluixFloatSpring(prefs)) }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.84f * anim.value))
+            .background(Color.Black.copy(alpha = (0.84f * anim.value).coerceIn(0f, 1f)))
             .systemBarsPadding()
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss)
     ) {
@@ -1101,8 +1101,8 @@ fun PageOverviewOverlay(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    alpha = anim.value
-                    val s = 0.94f + 0.06f * anim.value
+                    alpha = anim.value.coerceIn(0f, 1f)
+                    val s = 0.88f + 0.12f * anim.value
                     scaleX = s
                     scaleY = s
                 }
@@ -1236,12 +1236,12 @@ fun RecentAppsSheet(
     onDismiss: () -> Unit
 ) {
     val anim = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { anim.animateTo(1f, fluixTween(prefs, 220)) }
+    LaunchedEffect(Unit) { anim.animateTo(1f, fluixFloatSpring(prefs)) }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.65f * anim.value))
+            .background(Color.Black.copy(alpha = (0.65f * anim.value).coerceIn(0f, 1f)))
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss),
         contentAlignment = Alignment.BottomCenter
     ) {
@@ -1251,8 +1251,8 @@ fun RecentAppsSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .graphicsLayer {
-                    alpha = anim.value
-                    translationY = (1f - anim.value) * 220f
+                    alpha = anim.value.coerceIn(0f, 1f)
+                    translationY = (1f - anim.value) * 260f
                 }
                 .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
