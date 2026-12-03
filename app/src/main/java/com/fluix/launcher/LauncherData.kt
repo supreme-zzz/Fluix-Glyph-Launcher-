@@ -82,15 +82,22 @@ fun ensureSoftwareBitmap(bmp: Bitmap): Bitmap {
     }
 }
 
-fun drawableToSoftwareBitmap(drawable: Drawable, sizePx: Int = 256): Bitmap {
+fun drawableToSoftwareBitmap(drawable: Drawable, sizePx: Int = 512): Bitmap {
     if (drawable is BitmapDrawable) {
         val raw = drawable.bitmap
         if (raw != null && !raw.isRecycled && raw.width > 0 && raw.height > 0) {
             return ensureSoftwareBitmap(raw)
         }
     }
-    val w = drawable.intrinsicWidth.takeIf { it > 0 }?.coerceIn(96, sizePx) ?: sizePx
-    val h = drawable.intrinsicHeight.takeIf { it > 0 }?.coerceIn(96, sizePx) ?: sizePx
+    val iw = drawable.intrinsicWidth
+    val ih = drawable.intrinsicHeight
+    val (w, h) = if (iw > 0 && ih > 0) {
+        val maxSide = maxOf(iw, ih).toFloat()
+        val scale = if (maxSide > sizePx) sizePx / maxSide else if (maxSide < 96f) 96f / maxSide else 1f
+        (iw * scale).toInt().coerceIn(96, sizePx) to (ih * scale).toInt().coerceIn(96, sizePx)
+    } else {
+        sizePx to sizePx
+    }
     val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(out)
     val oldBounds = drawable.copyBounds()
@@ -510,6 +517,17 @@ suspend fun loadHomeShortcutIcons(
     result
 }
 
+private fun readPositiveSpan(bundle: Bundle?, vararg keys: String): Int? {
+    if (bundle == null) return null
+    for (k in keys) {
+        val intVal = bundle.getInt(k, 0)
+        if (intVal > 0) return intVal
+        val strVal = bundle.getString(k)?.trim()?.toIntOrNull()
+        if (strVal != null && strVal > 0) return strVal
+    }
+    return null
+}
+
 fun resolveWidgetCellSpan(
     context: Context,
     info: AppWidgetProviderInfo,
@@ -519,21 +537,16 @@ fun resolveWidgetCellSpan(
 ): Pair<Int, Int> {
     val opts = extras?.getBundle(AppWidgetManager.EXTRA_APPWIDGET_OPTIONS) ?: extras
     if (opts != null) {
-        val spanX = opts.getInt("spanX", 0).takeIf { it > 0 }
-            ?: opts.getInt("colSpan", 0).takeIf { it > 0 }
-        val spanY = opts.getInt("spanY", 0).takeIf { it > 0 }
-            ?: opts.getInt("rowSpan", 0).takeIf { it > 0 }
+        val spanX = readPositiveSpan(opts, "spanX", "colSpan", "w", "-w", "cols", "width_cells", "targetCellWidth")
+        val spanY = readPositiveSpan(opts, "spanY", "rowSpan", "h", "-h", "rows", "height_cells", "targetCellHeight")
         if (spanX != null && spanY != null) {
             return spanX.coerceIn(1, maxCols) to spanY.coerceIn(1, maxRows)
         }
         val optMinW = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)
         val optMinH = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0)
         if (optMinW > 0 && optMinH > 0) {
-            val dm = context.resources.displayMetrics
-            val cellWdp = (((dm.widthPixels / dm.density) - 20f) / maxCols).coerceAtLeast(60f)
-            val cellHdp = (((dm.heightPixels / dm.density) * 0.72f) / maxRows).coerceAtLeast(64f)
-            val c = kotlin.math.ceil((optMinW + 8f) / cellWdp.toDouble()).toInt().coerceIn(1, maxCols)
-            val r = kotlin.math.ceil((optMinH + 8f) / cellHdp.toDouble()).toInt().coerceIn(1, maxRows)
+            val c = kotlin.math.round((optMinW + 30f) / 70f).toInt().coerceIn(1, maxCols)
+            val r = kotlin.math.round((optMinH + 30f) / 70f).toInt().coerceIn(1, maxRows)
             return c to r
         }
     }
@@ -544,16 +557,13 @@ fun resolveWidgetCellSpan(
             return tcW.coerceIn(1, maxCols) to tcH.coerceIn(1, maxRows)
         }
     }
-    val dm = context.resources.displayMetrics
-    val cellWdp = (((dm.widthPixels / dm.density) - 20f) / maxCols).coerceAtLeast(60f)
-    val cellHdp = (((dm.heightPixels / dm.density) * 0.72f) / maxRows).coerceAtLeast(64f)
     val cols = if (info.minWidth > 0) {
-        kotlin.math.ceil((info.minWidth + 8f) / cellWdp.toDouble()).toInt().coerceIn(1, maxCols)
+        kotlin.math.round((info.minWidth + 30f) / 70f).toInt().coerceIn(1, maxCols)
     } else {
         1
     }
     val rows = if (info.minHeight > 0) {
-        kotlin.math.ceil((info.minHeight + 8f) / cellHdp.toDouble()).toInt().coerceIn(1, maxRows)
+        kotlin.math.round((info.minHeight + 30f) / 70f).toInt().coerceIn(1, maxRows)
     } else {
         1
     }

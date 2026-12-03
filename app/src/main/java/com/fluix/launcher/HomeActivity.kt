@@ -22,6 +22,7 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -29,8 +30,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -45,7 +49,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -285,13 +289,11 @@ class HomeActivity : FragmentActivity() {
     }
 
     private fun applyWindowBlur(progress: Float) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        // Keep wallpaper compositing lock-free at full 60-120fps; GPU drawBehind scrim handles drawer dim cleanly.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && lastBlurRadius != 0) {
             runCatching {
-                val radius = if (progress <= 0.01f) 0 else (prefs.drawerBlur * progress).toInt().coerceIn(0, 32)
-                if (radius != lastBlurRadius) {
-                    lastBlurRadius = radius
-                    window.setBackgroundBlurRadius(radius)
-                }
+                lastBlurRadius = 0
+                window.setBackgroundBlurRadius(0)
             }
         }
     }
@@ -383,6 +385,32 @@ private fun HomeScreen(
         contactsPermGranted = granted
         if (granted && query.isNotBlank()) {
             scope.launch { contacts = searchContacts(context, query) }
+        }
+    }
+
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            if (sendDecipherNotification(context)) {
+                Toast.makeText(context, "Stealth notification sent", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            Toast.makeText(context, "Allow notifications for Stealth alert", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun triggerStealthDecipher() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            if (sendDecipherNotification(context)) {
+                Toast.makeText(context, "Stealth notification sent", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(context, "Could not send Stealth notification", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -586,7 +614,15 @@ private fun HomeScreen(
         if (!drawerTarget) {
             selectedDrawerApp = null
         }
-        drawerProgress.animateTo(target, fluixFloatSpring(prefs))
+        val animSpec = if (prefs.lightweightMode || prefs.animStyle == AnimStyle.SHARP) {
+            tween<Float>(durationMillis = 75)
+        } else {
+            spring<Float>(
+                dampingRatio = if (prefs.animStyle == AnimStyle.BOUNCE) 0.72f else Spring.DampingRatioNoBouncy,
+                stiffness = if (prefs.animStyle == AnimStyle.SOFT) 880f else 1500f
+            )
+        }
+        drawerProgress.animateTo(target, animSpec)
         if (!drawerTarget && draggingDrawerApp == null &&
             (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0)
         ) {
@@ -672,8 +708,13 @@ private fun HomeScreen(
                     .fillMaxWidth()
                     .weight(1f)
             ) {
-                if (showHomeCanvas) {
-                    HomeCanvasColumn(
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(if (showDrawerSheet) 0f else 2f)
+                ) {
+                    if (showHomeCanvas) {
+                        HomeCanvasColumn(
                         prefs = prefs,
                         pagerState = pagerState,
                         pageCount = pageCount,
@@ -792,11 +833,18 @@ private fun HomeScreen(
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             selectedHomeItem = held
                         }
-                    )
+                        )
+                    }
                 }
 
-                if (showDrawerSheet) {
-                    AppDrawerSheet(
+                // Keep AppDrawerSheet pre-composed once apps are loaded so opening reacts with 0ms frame hitch
+                if (apps.isNotEmpty() || showDrawerSheet) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(if (showDrawerSheet) 2f else -1f)
+                    ) {
+                        AppDrawerSheet(
                         listState = listState,
                         drawerProgressProvider = { drawerProgress.value },
                         query = query,
@@ -884,7 +932,8 @@ private fun HomeScreen(
                             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                             closeDrawer()
                         }
-                    )
+                        )
+                    }
                 }
             }
         }
@@ -927,13 +976,13 @@ private fun HomeScreen(
                     editHomeMode = !editHomeMode
                     movingHomeItem = null
                 },
+                onTriggerDecipher = {
+                    quickSettingsOpen = false
+                    triggerStealthDecipher()
+                },
                 onOpenWallpaper = {
                     quickSettingsOpen = false
                     openWallpaperPicker(context)
-                },
-                onOpenRecents = {
-                    quickSettingsOpen = false
-                    recentsOpen = true
                 },
                 onOpenMainMenu = {
                     quickSettingsOpen = false
@@ -1415,34 +1464,29 @@ private fun HomeCanvasColumn(
                 scaleY = s
             }
             .pointerInput(movingHomeItem, mergingSourceItem, placingDrawerApp, editHomeMode) {
-                var totalDragY = 0f
-                var triggered = false
-                detectVerticalDragGestures(
-                    onDragStart = {
-                        totalDragY = 0f
-                        triggered = false
-                    },
-                    onVerticalDrag = { _, dragAmount ->
-                        totalDragY += dragAmount
-                        if (!triggered && movingHomeItem == null && mergingSourceItem == null && placingDrawerApp == null && !editHomeMode) {
-                            if (totalDragY < -24f) {
-                                triggered = true
-                                onOpenDrawer()
-                            } else if (totalDragY > 32f) {
-                                triggered = true
-                                onSwipeDown()
-                            }
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    var triggered = false
+                    val startPos = down.position
+                    val blocked = movingHomeItem != null ||
+                        mergingSourceItem != null ||
+                        placingDrawerApp != null ||
+                        editHomeMode
+                    while (!triggered) {
+                        val event = awaitPointerEvent()
+                        if (event.changes.count { it.pressed } >= 2) break
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) break
+                        if (blocked) continue
+                        val dx = change.position.x - startPos.x
+                        val dy = change.position.y - startPos.y
+                        if (abs(dy) > 14f && abs(dy) > abs(dx) * 1.15f) {
+                            triggered = true
+                            change.consume()
+                            if (dy < 0f) onOpenDrawer() else onSwipeDown()
                         }
-                    },
-                    onDragEnd = {
-                        totalDragY = 0f
-                        triggered = false
-                    },
-                    onDragCancel = {
-                        totalDragY = 0f
-                        triggered = false
                     }
-                )
+                }
             }
             .pointerInput(Unit) {
                 awaitEachGesture {
@@ -1965,7 +2009,7 @@ private fun HomeGridItemTile(
                     )
                 }
             ),
-        contentAlignment = if (item.type == HomeItemType.WIDGET || (item.type == HomeItemType.SHORTCUT && (item.colSpan > 1 || item.rowSpan > 1))) {
+        contentAlignment = if (item.type == HomeItemType.WIDGET || item.colSpan > 1 || item.rowSpan > 1) {
             Alignment.Center
         } else {
             Alignment.TopCenter
@@ -1984,29 +2028,38 @@ private fun HomeGridItemTile(
                     val wDp = (cellWidthDp * item.colSpan).roundToInt().coerceAtLeast(48)
                     val hDp = (cellHeightDp * item.rowSpan).roundToInt().coerceAtLeast(48)
                     Box(modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp))) {
-                        AndroidView(
-                            factory = { ctx ->
-                                appWidgetHost.createView(ctx, item.appWidgetId, info).apply {
-                                    layoutParams = ViewGroup.LayoutParams(
-                                        ViewGroup.LayoutParams.MATCH_PARENT,
-                                        ViewGroup.LayoutParams.MATCH_PARENT
-                                    )
-                                }
-                            },
-                            update = { view ->
-                                val sizeBundle = Bundle().apply {
-                                    putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, wDp)
-                                    putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, hDp)
-                                    putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, wDp)
-                                    putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, hDp)
-                                }
-                                runCatching {
-                                    view.updateAppWidgetSize(sizeBundle, wDp, hDp, wDp, hDp)
-                                }
-                                view.requestLayout()
-                            },
-                            modifier = Modifier.fillMaxSize()
-                        )
+                        key(item.id, item.colSpan, item.rowSpan) {
+                            AndroidView(
+                                factory = { ctx ->
+                                    appWidgetHost.createView(ctx, item.appWidgetId, info).apply {
+                                        layoutParams = ViewGroup.LayoutParams(
+                                            ViewGroup.LayoutParams.MATCH_PARENT,
+                                            ViewGroup.LayoutParams.MATCH_PARENT
+                                        )
+                                        val sizeBundle = Bundle().apply {
+                                            putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, wDp)
+                                            putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, hDp)
+                                            putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, wDp)
+                                            putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, hDp)
+                                        }
+                                        runCatching { updateAppWidgetSize(sizeBundle, wDp, hDp, wDp, hDp) }
+                                    }
+                                },
+                                update = { view ->
+                                    val sizeBundle = Bundle().apply {
+                                        putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, wDp)
+                                        putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, hDp)
+                                        putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, wDp)
+                                        putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, hDp)
+                                    }
+                                    runCatching {
+                                        view.updateAppWidgetSize(sizeBundle, wDp, hDp, wDp, hDp)
+                                    }
+                                    view.requestLayout()
+                                },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
                         if (isMoveTarget || isEditMode) {
                             Box(
                                 modifier = Modifier
@@ -2018,6 +2071,35 @@ private fun HomeGridItemTile(
                                         onLongClick = onLongPressItem
                                     )
                             )
+                        }
+                    }
+                } else if (item.colSpan > 1 || item.rowSpan > 1) {
+                    val wgImg = remember(itemBitmap) { itemBitmap?.asImageBitmap() }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(2.dp)
+                            .clip(RoundedCornerShape(18.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (wgImg != null) {
+                            Image(
+                                bitmap = wgImg,
+                                contentDescription = item.label,
+                                contentScale = ContentScale.Crop,
+                                filterQuality = FilterQuality.High,
+                                modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(18.dp))
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color(0xFF22222A))
+                                    .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(18.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(item.label.take(2).uppercase(), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                            }
                         }
                     }
                 } else {
@@ -2060,7 +2142,7 @@ private fun HomeGridItemTile(
                     }
                 }
             }
-            HomeItemType.SHORTCUT -> {
+            HomeItemType.SHORTCUT, HomeItemType.APP -> {
                 if (item.colSpan > 1 || item.rowSpan > 1) {
                     val scBitmap = remember(itemBitmap) { itemBitmap?.asImageBitmap() }
                     Box(
@@ -2074,7 +2156,7 @@ private fun HomeGridItemTile(
                             Image(
                                 bitmap = scBitmap,
                                 contentDescription = item.label,
-                                contentScale = ContentScale.Fit,
+                                contentScale = ContentScale.Crop,
                                 filterQuality = FilterQuality.High,
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -2132,23 +2214,6 @@ private fun HomeGridItemTile(
                         Spacer(Modifier.height(4.dp))
                         HomeLabelText(item.label.ifBlank { item.packageName })
                     }
-                }
-            }
-            else -> {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp, start = 2.dp, end = 2.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    BadgedHomeIcon(
-                        bitmap = itemBitmap,
-                        label = item.label,
-                        iconShape = iconShape,
-                        badgeCount = badge,
-                        accent = accent,
-                        sizeDp = 50
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    HomeLabelText(item.label.ifBlank { item.packageName })
                 }
             }
         }
@@ -2394,7 +2459,7 @@ private fun AppDrawerSheet(
                 if (source == NestedScrollSource.UserInput) {
                     if (available.y > 0f && isAtTop()) {
                         pullDown += available.y
-                        if (!closedThisGesture && pullDown > 18f) {
+                        if (!closedThisGesture && pullDown > 10f) {
                             closedThisGesture = true
                             pullDown = 0f
                             currentOnClose()
@@ -2411,7 +2476,7 @@ private fun AppDrawerSheet(
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
                 if (source == NestedScrollSource.UserInput && available.y > 0f && isAtTop()) {
                     pullDown += available.y
-                    if (!closedThisGesture && pullDown > 18f) {
+                    if (!closedThisGesture && pullDown > 10f) {
                         closedThisGesture = true
                         pullDown = 0f
                         currentOnClose()
@@ -2421,7 +2486,7 @@ private fun AppDrawerSheet(
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
-                val shouldClose = !closedThisGesture && isAtTop() && available.y > 80f
+                val shouldClose = !closedThisGesture && isAtTop() && available.y > 35f
                 pullDown = 0f
                 closedThisGesture = false
                 if (shouldClose) {
@@ -2439,8 +2504,8 @@ private fun AppDrawerSheet(
             .graphicsLayer {
                 val dp = drawerProgressProvider()
                 alpha = dp.coerceIn(0f, 1f)
-                translationY = (1f - dp) * 240f
-                val s = 0.92f + 0.08f * dp
+                translationY = (1f - dp) * 160f
+                val s = 0.95f + 0.05f * dp
                 scaleX = s
                 scaleY = s
             }
@@ -2450,32 +2515,20 @@ private fun AppDrawerSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .pointerInput(Unit) {
-                    var dragY = 0f
-                    var triggered = false
-                    detectVerticalDragGestures(
-                        onDragStart = {
-                            dragY = 0f
-                            triggered = false
-                        },
-                        onVerticalDrag = { _, dy ->
-                            dragY += dy
-                            if (!triggered && dragY > 18f) {
-                                triggered = true
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val startY = down.position.y
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
+                            if (change.position.y - startY > 12f) {
+                                change.consume()
                                 currentOnClose()
+                                break
                             }
-                        },
-                        onDragEnd = {
-                            if (!triggered && dragY > 14f) {
-                                currentOnClose()
-                            }
-                            dragY = 0f
-                            triggered = false
-                        },
-                        onDragCancel = {
-                            dragY = 0f
-                            triggered = false
                         }
-                    )
+                    }
                 }
                 .padding(horizontal = 16.dp, vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally

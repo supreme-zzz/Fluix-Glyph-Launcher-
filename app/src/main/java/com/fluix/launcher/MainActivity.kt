@@ -107,15 +107,17 @@ import kotlinx.coroutines.delay
 
 private enum class SettingsRoute(val title: String, val subtitle: String) {
     MENU("Fluix", "Custom home & widgets"),
-    HOME_PINS("Home & Pins", "Default Home, shortcut pinning, grid & dock"),
+    HOME_PINS("Home & Pins", "Shortcut pinning, grid & dock"),
     LOOK_MOTION("Settings", "Motion, accent & look"),
     OTHERS("Others", "Private vault, backup & updates"),
-    PRIVATE("Private Vault", "Biometric lock, Decipher & hidden apps")
+    PRIVATE("Stealth", "Script · Print")
 }
 
 class MainActivity : FragmentActivity() {
 
     private var decipherRequestTick by mutableIntStateOf(0)
+    private var decipherForceUnlock by mutableStateOf(false)
+    private var decipherAutoPrint by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -169,8 +171,9 @@ class MainActivity : FragmentActivity() {
                         else -> SettingsHost(
                             prefs = prefs,
                             accent = accent,
-                            refreshTick = refreshTick,
                             decipherRequestTick = decipherRequestTick,
+                            decipherForceUnlock = decipherForceUnlock,
+                            decipherAutoPrint = decipherAutoPrint,
                             onRequestBiometric = { onSuccess, onFailureMsg ->
                                 promptPrivateBiometric(onSuccess, onFailureMsg)
                             },
@@ -191,7 +194,11 @@ class MainActivity : FragmentActivity() {
 
     private fun handleDecipherIntent(intent: Intent?) {
         if (intent?.getBooleanExtra(EXTRA_DECIPHER_AUTH, false) == true) {
+            decipherForceUnlock = intent.getBooleanExtra(EXTRA_DECIPHER_UNLOCKED, false)
+            decipherAutoPrint = intent.getBooleanExtra(EXTRA_DECIPHER_PRINT, false)
             intent.removeExtra(EXTRA_DECIPHER_AUTH)
+            intent.removeExtra(EXTRA_DECIPHER_UNLOCKED)
+            intent.removeExtra(EXTRA_DECIPHER_PRINT)
             decipherRequestTick++
         }
     }
@@ -554,8 +561,9 @@ private fun LoadingScreen(accent: Color, onDone: () -> Unit) {
 private fun SettingsHost(
     prefs: Prefs,
     accent: Color,
-    refreshTick: Int,
     decipherRequestTick: Int,
+    decipherForceUnlock: Boolean,
+    decipherAutoPrint: Boolean,
     onRequestBiometric: (onSuccess: () -> Unit, onFailureMsg: (String) -> Unit) -> Unit,
     onPrefsChanged: () -> Unit,
     onReplayWelcome: () -> Unit
@@ -653,10 +661,6 @@ private fun SettingsHost(
                 label = "settings_route"
             ) { activeRoute ->
                 if (activeRoute == SettingsRoute.MENU) {
-                    val homeItems = remember(refreshTick) { prefs.homeItems() }
-                    val iconItemCount = remember(homeItems) { homeItems.count { it.type != HomeItemType.WIDGET } }
-                    val widgetCount = remember(homeItems) { homeItems.count { it.type == HomeItemType.WIDGET } }
-
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -725,30 +729,19 @@ private fun SettingsHost(
                                 )
                             }
 
-                            Spacer(Modifier.height(12.dp))
-
-                            // Card 4: Full-width bottom Launch card
-                            LaunchRowGlassCard(
-                                index = 2,
-                                prefs = prefs,
-                                icon = Icons.Outlined.RocketLaunch,
-                                title = "Launch",
-                                subtitle = if (isDefaultHome) "Launcher hub" else "Set as default Home",
-                                onClick = {
-                                    if (isDefaultHome) {
-                                        openFluixHome(context)
-                                    } else {
+                            if (!isDefaultHome) {
+                                Spacer(Modifier.height(12.dp))
+                                LaunchRowGlassCard(
+                                    index = 2,
+                                    prefs = prefs,
+                                    icon = Icons.Outlined.RocketLaunch,
+                                    title = "Set Default Home",
+                                    subtitle = "Choose Fluix as your Home app",
+                                    onClick = {
                                         runCatching { context.startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) }
                                     }
-                                }
-                            )
-
-                            Spacer(Modifier.height(20.dp))
-                            Text(
-                                text = "$iconItemCount icons · $widgetCount widgets saved",
-                                color = Color(0xFF7D7D89),
-                                fontSize = 12.sp
-                            )
+                                )
+                            }
                             Spacer(Modifier.height(12.dp))
                         }
                     }
@@ -762,11 +755,12 @@ private fun SettingsHost(
                     ) {
                         when (activeRoute) {
                             SettingsRoute.HOME_PINS -> {
-                                LauncherSetupCard(
-                                    prefs = prefs,
-                                    accent = accent,
-                                    isDefaultHome = isDefaultHome
-                                )
+                                if (!isDefaultHome) {
+                                    LauncherSetupCard(
+                                        prefs = prefs,
+                                        accent = accent
+                                    )
+                                }
                                 ShortcutPinningSection(
                                     prefs = prefs,
                                     accent = accent,
@@ -793,6 +787,8 @@ private fun SettingsHost(
                                     prefs = prefs,
                                     accent = accent,
                                     decipherTriggerTick = decipherRequestTick,
+                                    decipherForceUnlock = decipherForceUnlock,
+                                    decipherAutoPrint = decipherAutoPrint,
                                     onRequestBiometric = onRequestBiometric,
                                     onPrivateChanged = onPrefsChanged
                                 )
@@ -813,6 +809,8 @@ private fun SettingsHost(
                                     prefs = prefs,
                                     accent = accent,
                                     decipherTriggerTick = decipherRequestTick,
+                                    decipherForceUnlock = decipherForceUnlock,
+                                    decipherAutoPrint = decipherAutoPrint,
                                     onRequestBiometric = onRequestBiometric,
                                     onPrivateChanged = onPrefsChanged
                                 )
@@ -1069,18 +1067,13 @@ private fun LaunchRowGlassCard(
 @Composable
 private fun LauncherSetupCard(
     prefs: Prefs,
-    accent: Color,
-    isDefaultHome: Boolean
+    accent: Color
 ) {
     val context = LocalContext.current
     val buttonContentTint = if (accent.luminance() > 0.78f) Color.Black else Color.White
     SectionCard("Default Home App") {
         Text(
-            if (isDefaultHome) {
-                "Fluix is active as your default Home app. Added apps, pinned shortcuts, and widgets automatically fill the top-leftmost open spot on your ${prefs.homeCols}×${prefs.homeRows} Home grid."
-            } else {
-                "Choose Fluix as your default Home app so your Home button opens the Fluix Home grid and enables shortcut & widget pinning."
-            },
+            "Choose Fluix as your default Home app so your Home button opens the Fluix Home grid and enables shortcut & widget pinning.",
             color = Color(0xFF9A9AA6),
             fontSize = 13.sp,
             lineHeight = 19.sp
@@ -1096,37 +1089,9 @@ private fun LauncherSetupCard(
             shape = RoundedCornerShape(999.dp),
             modifier = Modifier.fillMaxWidth().height(46.dp)
         ) {
-            Text(
-                if (isDefaultHome) "Default launcher: Fluix (change)" else "Set as default launcher",
-                fontWeight = FontWeight.SemiBold
-            )
-        }
-
-        AnimatedVisibility(
-            visible = isDefaultHome,
-            enter = fadeIn(fluixTween(prefs)) + expandVertically(fluixTween(prefs)),
-            exit = fadeOut(fluixTween(prefs, 160)) + shrinkVertically(fluixTween(prefs, 160))
-        ) {
-            Column {
-                Spacer(Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = { openFluixHome(context) },
-                    shape = RoundedCornerShape(999.dp),
-                    modifier = Modifier.fillMaxWidth().height(46.dp)
-                ) {
-                    Text("Go to Home screen", color = Color.White)
-                }
-            }
+            Text("Set as default launcher", fontWeight = FontWeight.SemiBold)
         }
     }
-}
-
-private fun openFluixHome(context: Context) {
-    val homeIntent = Intent(Intent.ACTION_MAIN).apply {
-        addCategory(Intent.CATEGORY_HOME)
-        flags = Intent.FLAG_ACTIVITY_NEW_TASK
-    }
-    context.startActivity(homeIntent)
 }
 
 private fun isDefaultLauncher(context: Context): Boolean {

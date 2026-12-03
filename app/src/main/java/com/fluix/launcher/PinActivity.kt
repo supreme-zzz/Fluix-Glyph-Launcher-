@@ -7,6 +7,7 @@ import android.content.pm.LauncherApps
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Bundle
+import android.os.PersistableBundle
 import android.os.Process
 import android.view.View
 import android.widget.FrameLayout
@@ -41,8 +42,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,6 +55,8 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -63,7 +69,8 @@ import java.util.UUID
 private data class PendingPinPreview(
     val title: String,
     val subtitle: String,
-    val sizeTag: String,
+    val initialCols: Int,
+    val initialRows: Int,
     val icon: Bitmap?,
     val remoteViews: RemoteViews? = null,
     val isWidget: Boolean = false
@@ -80,6 +87,28 @@ private data class PendingWidgetBindState(
     val previewBmp: Bitmap?,
     val options: Bundle
 )
+
+private fun readSpanFromBundles(
+    bundle: Bundle?,
+    persistable: PersistableBundle?,
+    vararg keys: String
+): Int? {
+    for (k in keys) {
+        if (bundle != null) {
+            val iv = bundle.getInt(k, 0)
+            if (iv > 0) return iv
+            val sv = bundle.getString(k)?.trim()?.toIntOrNull()
+            if (sv != null && sv > 0) return sv
+        }
+        if (persistable != null) {
+            val piv = persistable.getInt(k, 0)
+            if (piv > 0) return piv
+            val psv = persistable.getString(k, null)?.trim()?.toIntOrNull()
+            if (psv != null && psv > 0) return psv
+        }
+    }
+    return null
+}
 
 class PinActivity : ComponentActivity() {
 
@@ -159,26 +188,31 @@ class PinActivity : ComponentActivity() {
                         ?: runCatching { packageManager.getApplicationIcon(targetPkg) }.getOrNull()
                         ?: runCatching { packageManager.getApplicationIcon(info.`package`) }.getOrNull()
 
-                    val bmp = runCatching { previewDrawable?.let { drawableToSoftwareBitmap(it, 256) } }.getOrNull()
+                    val bmp = runCatching { previewDrawable?.let { drawableToSoftwareBitmap(it, 512) } }.getOrNull()
 
-                    val scExtras = request.extras
-                    val scCols = (scExtras?.getInt("spanX", 0)?.takeIf { it > 0 }
-                        ?: scExtras?.getInt("colSpan", 0)?.takeIf { it > 0 } ?: 1)
-                        .coerceIn(1, prefs.homeCols)
-                    val scRows = (scExtras?.getInt("spanY", 0)?.takeIf { it > 0 }
-                        ?: scExtras?.getInt("rowSpan", 0)?.takeIf { it > 0 } ?: 1)
-                        .coerceIn(1, prefs.homeRows)
+                    val scExtras = request.extras ?: intent.extras
+                    val scCols = (readSpanFromBundles(
+                        scExtras,
+                        info.extras,
+                        "spanX", "colSpan", "w", "-w", "cols", "width_cells", "targetCellWidth"
+                    ) ?: 1).coerceIn(1, prefs.homeCols)
+                    val scRows = (readSpanFromBundles(
+                        scExtras,
+                        info.extras,
+                        "spanY", "rowSpan", "h", "-h", "rows", "height_cells", "targetCellHeight"
+                    ) ?: 1).coerceIn(1, prefs.homeRows)
 
                     showDynamicConfirmation(
                         prefs = prefs,
                         preview = PendingPinPreview(
                             title = label,
                             subtitle = appLabel,
-                            sizeTag = "$scCols × $scRows",
+                            initialCols = scCols,
+                            initialRows = scRows,
                             icon = bmp,
                             isWidget = false
                         ),
-                        onConfirm = {
+                        onConfirm = { chosenCols, chosenRows ->
                             val accepted = runCatching { request.accept() }.getOrDefault(false)
                             if (accepted) {
                                 var finalBmp = bmp
@@ -203,7 +237,7 @@ class PinActivity : ComponentActivity() {
                                             ?: runCatching { launcherApps?.getShortcutIconDrawable(freshInfo, 0) }.getOrNull()
                                             ?: runCatching { launcherApps?.getShortcutBadgedIconDrawable(freshInfo, dpi) }.getOrNull()
                                         val freshBmp = runCatching {
-                                            freshDrawable?.let { drawableToSoftwareBitmap(it, 256) }
+                                            freshDrawable?.let { drawableToSoftwareBitmap(it, 512) }
                                         }.getOrNull()
                                         if (freshBmp != null) finalBmp = freshBmp
                                     }
@@ -224,10 +258,10 @@ class PinActivity : ComponentActivity() {
                                     label = label,
                                     shortcutIntentUri = targetUri,
                                     customIconPath = iconPath,
-                                    colSpan = scCols,
-                                    rowSpan = scRows
+                                    colSpan = chosenCols,
+                                    rowSpan = chosenRows
                                 )
-                                Toast.makeText(this, "Added $label to Home", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(this, "Added $label ($chosenCols×$chosenRows) to Home", Toast.LENGTH_SHORT).show()
                             } else {
                                 Toast.makeText(this, "Could not pin $label", Toast.LENGTH_SHORT).show()
                             }
@@ -252,7 +286,7 @@ class PinActivity : ComponentActivity() {
                         info = provider,
                         maxCols = prefs.homeCols,
                         maxRows = prefs.homeRows,
-                        extras = request.extras
+                        extras = request.extras ?: intent.extras
                     )
 
                     @Suppress("DEPRECATION")
@@ -261,12 +295,12 @@ class PinActivity : ComponentActivity() {
                             ?: request.extras?.getParcelable<RemoteViews>("appWidgetPreview")
                     }.getOrNull()
 
-                    val rvBitmap = previewRv?.let { renderRemoteViewsBitmap(it) }
+                    val rvBitmap = previewRv?.let { renderRemoteViewsBitmap(it, colSpan, rowSpan) }
                     val fallbackDrawable = runCatching { provider.loadPreviewImage(this, dpi) }.getOrNull()
                         ?: runCatching { provider.loadIcon(this, dpi) }.getOrNull()
                         ?: runCatching { packageManager.getApplicationIcon(providerPkg) }.getOrNull()
                     val bmp = rvBitmap ?: runCatching {
-                        fallbackDrawable?.let { drawableToSoftwareBitmap(it, 256) }
+                        fallbackDrawable?.let { drawableToSoftwareBitmap(it, 512) }
                     }.getOrNull()
 
                     showDynamicConfirmation(
@@ -274,12 +308,13 @@ class PinActivity : ComponentActivity() {
                         preview = PendingPinPreview(
                             title = label,
                             subtitle = providerPkg,
-                            sizeTag = "$colSpan × $rowSpan",
+                            initialCols = colSpan,
+                            initialRows = rowSpan,
                             icon = bmp,
                             remoteViews = previewRv,
                             isWidget = true
                         ),
-                        onConfirm = {
+                        onConfirm = { chosenCols, chosenRows ->
                             val widgetId = runCatching { widgetHost.allocateAppWidgetId() }.getOrDefault(-1)
                             if (widgetId == -1) {
                                 Toast.makeText(this, "Could not allocate widget", Toast.LENGTH_SHORT).show()
@@ -291,8 +326,8 @@ class PinActivity : ComponentActivity() {
                             val dm = resources.displayMetrics
                             val cellWdp = (((dm.widthPixels / dm.density) - 20f) / prefs.homeCols).coerceAtLeast(60f)
                             val cellHdp = (((dm.heightPixels / dm.density) * 0.72f) / prefs.homeRows).coerceAtLeast(64f)
-                            val minW = (colSpan * cellWdp).toInt().coerceAtLeast(60)
-                            val minH = (rowSpan * cellHdp).toInt().coerceAtLeast(64)
+                            val minW = (chosenCols * cellWdp).toInt().coerceAtLeast(60)
+                            val minH = (chosenRows * cellHdp).toInt().coerceAtLeast(64)
                             val sizeBundle = Bundle().apply {
                                 putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, minW)
                                 putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, minH)
@@ -309,8 +344,8 @@ class PinActivity : ComponentActivity() {
                                 widgetId = widgetId,
                                 providerPkg = providerPkg,
                                 label = label,
-                                colSpan = colSpan,
-                                rowSpan = rowSpan,
+                                colSpan = chosenCols,
+                                rowSpan = chosenRows,
                                 previewBmp = bmp,
                                 options = options
                             )
@@ -384,7 +419,7 @@ class PinActivity : ComponentActivity() {
                         ?: pkgRes.getIdentifier(res.resourceName, "drawable", res.packageName).takeIf { it != 0 }
                         ?: pkgRes.getIdentifier(res.resourceName, "mipmap", res.packageName)
                     if (id != 0) {
-                        ResourcesCompat.getDrawable(pkgRes, id, null)?.let { drawableToSoftwareBitmap(it, 256) }
+                        ResourcesCompat.getDrawable(pkgRes, id, null)?.let { drawableToSoftwareBitmap(it, 512) }
                     } else {
                         null
                     }
@@ -394,28 +429,33 @@ class PinActivity : ComponentActivity() {
                 legacyShortcutIntent.component?.let { packageManager.getActivityIcon(it) }
             }.getOrNull() ?: runCatching { packageManager.getApplicationIcon(legacyPkg) }.getOrNull()
             val bmp = directIcon ?: resBmp ?: runCatching {
-                fallbackIconDrawable?.let { drawableToSoftwareBitmap(it, 256) }
+                fallbackIconDrawable?.let { drawableToSoftwareBitmap(it, 512) }
             }.getOrNull()
 
             val targetUri = legacyShortcutIntent.toUri(Intent.URI_INTENT_SCHEME)
             val legacyId = "legacy_${UUID.randomUUID().toString().take(8)}"
-            val legCols = (intent.getIntExtra("spanX", 0).takeIf { it > 0 }
-                ?: intent.getIntExtra("colSpan", 0).takeIf { it > 0 } ?: 1)
-                .coerceIn(1, prefs.homeCols)
-            val legRows = (intent.getIntExtra("spanY", 0).takeIf { it > 0 }
-                ?: intent.getIntExtra("rowSpan", 0).takeIf { it > 0 } ?: 1)
-                .coerceIn(1, prefs.homeRows)
+            val legCols = (readSpanFromBundles(
+                intent.extras,
+                null,
+                "spanX", "colSpan", "w", "-w", "cols", "width_cells", "targetCellWidth"
+            ) ?: 1).coerceIn(1, prefs.homeCols)
+            val legRows = (readSpanFromBundles(
+                intent.extras,
+                null,
+                "spanY", "rowSpan", "h", "-h", "rows", "height_cells", "targetCellHeight"
+            ) ?: 1).coerceIn(1, prefs.homeRows)
 
             showDynamicConfirmation(
                 prefs = prefs,
                 preview = PendingPinPreview(
                     title = label,
                     subtitle = legacyPkg,
-                    sizeTag = "$legCols × $legRows",
+                    initialCols = legCols,
+                    initialRows = legRows,
                     icon = bmp,
                     isWidget = false
                 ),
-                onConfirm = {
+                onConfirm = { chosenCols, chosenRows ->
                     val iconPath = if (bmp != null) {
                         saveCustomIconBitmap(this, "sc_${legacyId}_${System.currentTimeMillis()}", bmp)
                     } else {
@@ -427,10 +467,10 @@ class PinActivity : ComponentActivity() {
                         label = label,
                         shortcutIntentUri = targetUri,
                         customIconPath = iconPath,
-                        colSpan = legCols,
-                        rowSpan = legRows
+                        colSpan = chosenCols,
+                        rowSpan = chosenRows
                     )
-                    Toast.makeText(this, "Added $label to Home", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "Added $label ($chosenCols×$chosenRows) to Home", Toast.LENGTH_SHORT).show()
                     finish()
                 },
                 onCancel = { finish() }
@@ -462,16 +502,18 @@ class PinActivity : ComponentActivity() {
         Toast.makeText(this, "Added ${pending.label} to Home", Toast.LENGTH_SHORT).show()
     }
 
-    private fun renderRemoteViewsBitmap(rv: RemoteViews): Bitmap? = runCatching {
+    private fun renderRemoteViewsBitmap(rv: RemoteViews, colSpan: Int, rowSpan: Int): Bitmap? = runCatching {
         val parent = FrameLayout(this)
         val view = rv.apply(this, parent)
-        val sizePx = (72 * resources.displayMetrics.density).toInt().coerceIn(96, 320)
+        val basePx = (72 * resources.displayMetrics.density).toInt().coerceIn(96, 220)
+        val widthPx = (basePx * colSpan).coerceIn(96, 640)
+        val heightPx = (basePx * rowSpan).coerceIn(96, 640)
         view.measure(
-            View.MeasureSpec.makeMeasureSpec(sizePx, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(sizePx, View.MeasureSpec.EXACTLY)
+            View.MeasureSpec.makeMeasureSpec(widthPx, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(heightPx, View.MeasureSpec.EXACTLY)
         )
-        view.layout(0, 0, sizePx, sizePx)
-        val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        view.layout(0, 0, widthPx, heightPx)
+        val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         view.draw(canvas)
         bitmap
@@ -480,7 +522,7 @@ class PinActivity : ComponentActivity() {
     private fun showDynamicConfirmation(
         prefs: Prefs,
         preview: PendingPinPreview,
-        onConfirm: () -> Unit,
+        onConfirm: (Int, Int) -> Unit,
         onCancel: () -> Unit
     ) {
         val accent = prefs.accentColor()
@@ -505,12 +547,16 @@ private fun PinConfirmationSheet(
     preview: PendingPinPreview,
     accent: Color,
     shape: Shape,
-    onConfirm: () -> Unit,
+    onConfirm: (Int, Int) -> Unit,
     onCancel: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val anim = remember { Animatable(0f) }
     val previewImage = remember(preview.icon) { preview.icon?.asImageBitmap() }
+    var colSpan by remember { mutableIntStateOf(preview.initialCols.coerceIn(1, prefs.homeCols)) }
+    var rowSpan by remember { mutableIntStateOf(preview.initialRows.coerceIn(1, prefs.homeRows)) }
+    val buttonContentTint = if (accent.luminance() > 0.78f) Color.Black else Color.White
+
     LaunchedEffect(Unit) {
         anim.animateTo(1f, fluixFloatSpring(prefs))
     }
@@ -570,18 +616,21 @@ private fun PinConfirmationSheet(
                 Text("Fluix", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Adds to the top-leftmost available spot on your Home screen. Touch & hold anytime to move or remove.",
+                    "Adds to the top-leftmost available spot on your Home screen. Touch & hold anytime to move or resize.",
                     color = Color(0xFF9A9AA6),
                     fontSize = 13.sp,
                     lineHeight = 18.sp,
                     textAlign = TextAlign.Center
                 )
-                Spacer(Modifier.height(22.dp))
+                Spacer(Modifier.height(20.dp))
 
+                val previewW = (64 * colSpan).coerceIn(64, 168).dp
+                val previewH = (64 * rowSpan).coerceIn(64, 152).dp
+                val previewClip = if (colSpan > 1 || rowSpan > 1) RoundedCornerShape(18.dp) else shape
                 Box(
                     modifier = Modifier
-                        .size(72.dp)
-                        .clip(shape)
+                        .size(width = previewW, height = previewH)
+                        .clip(previewClip)
                         .background(Color(0xFF22222A)),
                     contentAlignment = Alignment.Center
                 ) {
@@ -595,17 +644,18 @@ private fun PinConfirmationSheet(
                                     }
                                 }
                             },
-                            modifier = Modifier.fillMaxSize().clip(shape)
+                            modifier = Modifier.fillMaxSize().clip(previewClip)
                         )
                     } else if (previewImage != null) {
                         Image(
                             bitmap = previewImage,
                             contentDescription = preview.title,
+                            contentScale = if (colSpan > 1 || rowSpan > 1) ContentScale.Crop else ContentScale.Fit,
                             filterQuality = FilterQuality.High,
                             colorFilter = null,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .clip(shape)
+                                .clip(previewClip)
                         )
                     } else {
                         FourPointStar(color = Color.White, modifier = Modifier.size(34.dp))
@@ -620,10 +670,21 @@ private fun PinConfirmationSheet(
                     fontWeight = FontWeight.SemiBold,
                     textAlign = TextAlign.Center
                 )
-                Spacer(Modifier.height(3.dp))
-                Text(preview.sizeTag, color = Color(0xFF9A9AA6), fontSize = 12.sp)
+                Spacer(Modifier.height(6.dp))
 
-                Spacer(Modifier.height(24.dp))
+                // Quick grid size adjust (-w w -h h) matching exact Home placement
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    PinSizeAdjustChip("-W") { colSpan = (colSpan - 1).coerceAtLeast(1) }
+                    PinSizeAdjustChip("+W") { colSpan = (colSpan + 1).coerceAtMost(prefs.homeCols) }
+                    Text("$colSpan × $rowSpan", color = Color(0xFF9A9AA6), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    PinSizeAdjustChip("-H") { rowSpan = (rowSpan - 1).coerceAtLeast(1) }
+                    PinSizeAdjustChip("+H") { rowSpan = (rowSpan + 1).coerceAtMost(prefs.homeRows) }
+                }
+
+                Spacer(Modifier.height(22.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -640,10 +701,10 @@ private fun PinConfirmationSheet(
                         Text("Cancel", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                     }
                     Button(
-                        onClick = onConfirm,
+                        onClick = { onConfirm(colSpan, rowSpan) },
                         colors = ButtonDefaults.buttonColors(
                             containerColor = accent,
-                            contentColor = Color.Black
+                            contentColor = buttonContentTint
                         ),
                         shape = RoundedCornerShape(999.dp),
                         modifier = Modifier.weight(1.45f).height(48.dp)
@@ -654,4 +715,19 @@ private fun PinConfirmationSheet(
             }
         }
     }
+}
+
+@Composable
+private fun PinSizeAdjustChip(label: String, onClick: () -> Unit) {
+    Text(
+        text = label,
+        color = Color.White,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color(0xFF272732))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 9.dp, vertical = 5.dp)
+    )
 }

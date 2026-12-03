@@ -1,8 +1,6 @@
 package com.fluix.launcher
 
-import android.content.Intent
 import android.graphics.Bitmap
-import android.provider.Settings
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -78,6 +76,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -94,12 +93,11 @@ fun QuickSettingsOverlay(
     canEditHome: Boolean,
     editHomeMode: Boolean,
     onToggleEditHome: () -> Unit,
+    onTriggerDecipher: () -> Unit,
     onOpenWallpaper: () -> Unit,
-    onOpenRecents: () -> Unit,
     onOpenMainMenu: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    val context = LocalContext.current
     val anim = remember { Animatable(0f) }
     LaunchedEffect(Unit) { anim.animateTo(1f, fluixFloatSpring(prefs)) }
 
@@ -120,7 +118,7 @@ fun QuickSettingsOverlay(
                 .align(Alignment.TopEnd)
                 .systemBarsPadding()
                 .padding(top = 68.dp, end = 16.dp)
-                .width(228.dp)
+                .width(218.dp)
                 .graphicsLayer {
                     val v = anim.value
                     alpha = v.coerceIn(0f, 1f)
@@ -136,24 +134,8 @@ fun QuickSettingsOverlay(
                 ) {}
         ) {
             Column(modifier = Modifier.padding(6.dp)) {
-                QuickMenuItem("Wi-Fi") {
-                    onDismiss()
-                    context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
-                }
-                QuickMenuItem("Bluetooth") {
-                    onDismiss()
-                    context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
-                }
-                QuickMenuItem("Display") {
-                    onDismiss()
-                    context.startActivity(Intent(Settings.ACTION_DISPLAY_SETTINGS))
-                }
-                QuickMenuItem("Sound") {
-                    onDismiss()
-                    context.startActivity(Intent(Settings.ACTION_SOUND_SETTINGS))
-                }
+                QuickMenuItem("Decipher", onClick = onTriggerDecipher)
                 QuickMenuItem("Wallpaper", onClick = onOpenWallpaper)
-                QuickMenuItem("Recent apps", onClick = onOpenRecents)
                 if (canEditHome) {
                     QuickMenuItem(if (editHomeMode) "Finish editing Home" else "Edit Home layout") {
                         onToggleEditHome()
@@ -592,7 +574,7 @@ fun HomeItemActionSheet(
                     fontSize = 12.sp
                 )
 
-                if ((item.type == HomeItemType.WIDGET || item.type == HomeItemType.SHORTCUT || item.type == HomeItemType.FOLDER) && !item.isDock) {
+                if (!item.isDock) {
                     Spacer(Modifier.height(12.dp))
                     val maxC = if (item.type == HomeItemType.FOLDER) 3.coerceAtMost(prefs.homeCols) else prefs.homeCols
                     val maxR = if (item.type == HomeItemType.FOLDER) 3.coerceAtMost(prefs.homeRows) else prefs.homeRows
@@ -610,19 +592,20 @@ fun HomeItemActionSheet(
                             Text("Size ${item.colSpan}×${item.rowSpan}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            SizeAdjustChip("W-") { onResize((item.colSpan - 1).coerceAtLeast(1), item.rowSpan) }
-                            SizeAdjustChip("W+") { onResize((item.colSpan + 1).coerceAtMost(maxC), item.rowSpan) }
-                            SizeAdjustChip("H-") { onResize(item.colSpan, (item.rowSpan - 1).coerceAtLeast(1)) }
-                            SizeAdjustChip("H+") { onResize(item.colSpan, (item.rowSpan + 1).coerceAtMost(maxR)) }
+                            SizeAdjustChip("-W") { onResize((item.colSpan - 1).coerceAtLeast(1), item.rowSpan) }
+                            SizeAdjustChip("+W") { onResize((item.colSpan + 1).coerceAtMost(maxC), item.rowSpan) }
+                            SizeAdjustChip("-H") { onResize(item.colSpan, (item.rowSpan - 1).coerceAtLeast(1)) }
+                            SizeAdjustChip("+H") { onResize(item.colSpan, (item.rowSpan + 1).coerceAtMost(maxR)) }
                         }
                     }
                 }
 
                 Spacer(Modifier.height(14.dp))
+                val moveTextTint = if (accent.luminance() > 0.78f) Color.Black else Color.White
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
                         onClick = onMove,
-                        colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.Black),
+                        colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = moveTextTint),
                         shape = RoundedCornerShape(999.dp),
                         modifier = Modifier.weight(1f).height(46.dp)
                     ) {
