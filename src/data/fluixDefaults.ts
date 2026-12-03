@@ -61,8 +61,8 @@ export const DEFAULT_PREFS: FluixPrefs = {
   animStyle: 'fluid',
   animIntensity: 1.0,
   lightweightMode: false,
-  accentHue: 210,
-  accentSaturation: 0, // 0 = pure white UI accent (app icons stay full color)
+  accentHue: 348,
+  accentSaturation: 90,
   drawerAlpha: 0.84,
   drawerBlur: 22,
   iconShape: 'squircle',

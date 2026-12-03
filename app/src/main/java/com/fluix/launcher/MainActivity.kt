@@ -10,8 +10,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
-import androidx.core.content.ContextCompat
-import androidx.fragment.app.FragmentActivity
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -50,6 +48,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -57,17 +57,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material.icons.filled.RocketLaunch
-import androidx.compose.material.icons.filled.SystemUpdate
-import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.outlined.DashboardCustomize
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.RocketLaunch
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -84,27 +81,36 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
 
 private enum class SettingsRoute(val title: String, val subtitle: String) {
-    MENU("Fluix", "Main Menu"),
-    LAUNCHER("Home, Grid & Gestures", "Default home app, grid, dock, badges & swipes"),
-    PINNING("Shortcut Pinning", "Icon changers, home items & grid slots"),
-    LOOK_MOTION("Look & Motion", "Accent swatches, animations & icon shape"),
-    PRIVATE("Private & Hidden", "Biometric vault & hidden drawer apps"),
-    BACKUP_UPDATES("Backup & Updates", "JSON export, OTA & in-app self-updater")
+    MENU("Fluix", "Custom home & widgets"),
+    HOME_PINS("Home & Pins", "Default Home, shortcut pinning, grid & dock"),
+    LOOK_MOTION("Settings", "Motion, accent & look"),
+    OTHERS("Others", "Private vault, backup & updates"),
+    PRIVATE("Private Vault", "Biometric lock, Decipher & hidden apps")
 }
 
 class MainActivity : FragmentActivity() {
@@ -127,8 +133,8 @@ class MainActivity : FragmentActivity() {
 
             MaterialTheme(
                 colorScheme = darkColorScheme(
-                    background = Color.Black,
-                    surface = Color(0xFF141418),
+                    background = Color(0xFF040406),
+                    surface = Color(0xFF101014),
                     primary = accent
                 )
             ) {
@@ -153,10 +159,10 @@ class MainActivity : FragmentActivity() {
                     label = "root_stage"
                 ) { currentStage ->
                     when (currentStage) {
-                        "welcome" -> WelcomeScreen(prefs = prefs) {
+                        "welcome" -> WelcomeScreen(prefs = prefs, accent = accent) {
                             stage = "loading"
                         }
-                        "loading" -> LoadingScreen {
+                        "loading" -> LoadingScreen(accent = accent) {
                             prefs.firstLaunchDone = true
                             stage = "settings"
                         }
@@ -234,9 +240,219 @@ class MainActivity : FragmentActivity() {
 }
 
 @Composable
-private fun WelcomeScreen(prefs: Prefs, onContinue: () -> Unit) {
+private fun FluixCosmicBackdrop(modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+        val cx = w * 0.5f
+        val cy = h * 0.48f
+
+        // Deep obsidian canvas
+        drawRect(
+            brush = Brush.radialGradient(
+                colors = listOf(Color(0xFF0E0E13), Color(0xFF040406), Color(0xFF000000)),
+                center = Offset(cx, cy),
+                radius = maxOf(w, h) * 0.78f
+            )
+        )
+
+        // Concentric thin orbital rings
+        val ringColor = Color.White.copy(alpha = 0.055f)
+        val stroke = Stroke(width = 1.2f)
+        listOf(0.24f, 0.38f, 0.54f, 0.74f).forEach { factor ->
+            drawCircle(
+                color = ringColor,
+                radius = minOf(w, h) * factor,
+                center = Offset(cx, cy),
+                style = stroke
+            )
+        }
+
+        // Subtle central phone frame outline behind the emblem and cards
+        val frameW = minOf(w * 0.56f, 260.dp.toPx())
+        val frameH = minOf(h * 0.62f, 520.dp.toPx())
+        val frameLeft = cx - frameW / 2f
+        val frameTop = cy - frameH / 2f - 10.dp.toPx()
+        drawRoundRect(
+            color = Color.White.copy(alpha = 0.05f),
+            topLeft = Offset(frameLeft, frameTop),
+            size = Size(frameW, frameH),
+            cornerRadius = CornerRadius(34.dp.toPx(), 34.dp.toPx()),
+            style = Stroke(width = 1.dp.toPx())
+        )
+
+        // Top-left frosted metallic corner card motif
+        val tlSize = minOf(w, h) * 0.34f
+        drawRoundRect(
+            brush = Brush.linearGradient(
+                colors = listOf(Color(0xFF3E3E45).copy(alpha = 0.38f), Color(0xFF141418).copy(alpha = 0.25f)),
+                start = Offset(0f, 0f),
+                end = Offset(tlSize, tlSize)
+            ),
+            topLeft = Offset(-tlSize * 0.26f, -tlSize * 0.32f),
+            size = Size(tlSize, tlSize),
+            cornerRadius = CornerRadius(24.dp.toPx(), 24.dp.toPx())
+        )
+        drawRoundRect(
+            color = Color.White.copy(alpha = 0.14f),
+            topLeft = Offset(-tlSize * 0.26f, -tlSize * 0.32f),
+            size = Size(tlSize, tlSize),
+            cornerRadius = CornerRadius(24.dp.toPx(), 24.dp.toPx()),
+            style = Stroke(width = 1.dp.toPx())
+        )
+
+        // Bottom-right frosted metallic corner card motif
+        val brW = minOf(w, h) * 0.30f
+        val brH = brW * 1.25f
+        val brLeft = w - brW * 0.66f
+        val brTop = h - brH * 0.52f
+        drawRoundRect(
+            brush = Brush.linearGradient(
+                colors = listOf(Color(0xFF3E3E45).copy(alpha = 0.35f), Color(0xFF121216).copy(alpha = 0.22f)),
+                start = Offset(brLeft, brTop),
+                end = Offset(w, h)
+            ),
+            topLeft = Offset(brLeft, brTop),
+            size = Size(brW, brH),
+            cornerRadius = CornerRadius(22.dp.toPx(), 22.dp.toPx())
+        )
+        drawRoundRect(
+            color = Color.White.copy(alpha = 0.12f),
+            topLeft = Offset(brLeft, brTop),
+            size = Size(brW, brH),
+            cornerRadius = CornerRadius(22.dp.toPx(), 22.dp.toPx()),
+            style = Stroke(width = 1.dp.toPx())
+        )
+
+        // Minimal pinpoint stars
+        val stars = listOf(
+            Offset(w * 0.18f, h * 0.28f),
+            Offset(w * 0.82f, h * 0.26f),
+            Offset(w * 0.14f, h * 0.72f),
+            Offset(w * 0.78f, h * 0.68f)
+        )
+        stars.forEach { pt ->
+            drawCircle(color = Color.White.copy(alpha = 0.28f), radius = 1.3.dp.toPx(), center = pt)
+        }
+    }
+}
+
+@Composable
+private fun FluixTopCapsuleEmblem(accent: Color) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(26.dp))
+            .background(Color(0xFF0A0A0E))
+            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(26.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(18.dp))
+                .background(Color(0xFF101016))
+                .border(1.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(18.dp))
+                .padding(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // Left glowing Fluix icon badge
+            val starTint = if (accent.luminance() > 0.78f) Color.Black else Color.White
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .shadow(
+                        elevation = 16.dp,
+                        shape = RoundedCornerShape(13.dp),
+                        ambientColor = accent.copy(alpha = 0.8f),
+                        spotColor = accent.copy(alpha = 0.85f)
+                    )
+                    .clip(RoundedCornerShape(13.dp))
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(
+                                accent.copy(alpha = 0.96f),
+                                accent
+                            )
+                        )
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                OutlineSparkStar(color = starTint, modifier = Modifier.size(22.dp))
+            }
+
+            // Right mini status-pill glyph (dot + stacked lines)
+            Row(
+                modifier = Modifier
+                    .height(40.dp)
+                    .clip(RoundedCornerShape(13.dp))
+                    .background(Color(0xFF16161D))
+                    .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(13.dp))
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(Color.White)
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 28.dp, height = 4.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFD4D4DE))
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(width = 18.dp, height = 3.5.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF5C5C68))
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OutlineSparkStar(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val cx = w * 0.46f
+        val cy = h * 0.54f
+        val r = minOf(w, h) * 0.36f
+        val inner = r * 0.28f
+
+        val mainStar = Path().apply {
+            moveTo(cx, cy - r)
+            quadraticTo(cx + inner * 0.35f, cy - inner * 0.35f, cx + r, cy)
+            quadraticTo(cx + inner * 0.35f, cy + inner * 0.35f, cx, cy + r)
+            quadraticTo(cx - inner * 0.35f, cy + inner * 0.35f, cx - r, cy)
+            quadraticTo(cx - inner * 0.35f, cy - inner * 0.35f, cx, cy - r)
+            close()
+        }
+        drawPath(
+            path = mainStar,
+            color = color,
+            style = Stroke(width = 1.9.dp.toPx(), cap = StrokeCap.Round)
+        )
+
+        // Small secondary spark top-right
+        val sx = w * 0.78f
+        val sy = h * 0.24f
+        val sr = minOf(w, h) * 0.13f
+        drawLine(color = color, start = Offset(sx, sy - sr), end = Offset(sx, sy + sr), strokeWidth = 1.6.dp.toPx(), cap = StrokeCap.Round)
+        drawLine(color = color, start = Offset(sx - sr, sy), end = Offset(sx + sr, sy), strokeWidth = 1.6.dp.toPx(), cap = StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun WelcomeScreen(prefs: Prefs, accent: Color, onContinue: () -> Unit) {
     val scale = remember { Animatable(0.55f) }
-    val rotation = remember { Animatable(-28f) }
+    val rotation = remember { Animatable(-24f) }
     var textVisible by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
@@ -249,40 +465,44 @@ private fun WelcomeScreen(prefs: Prefs, onContinue: () -> Unit) {
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .systemBarsPadding(),
-        contentAlignment = Alignment.Center
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(
-                modifier = Modifier
-                    .size(84.dp)
-                    .graphicsLayer {
+        FluixCosmicBackdrop()
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .systemBarsPadding(),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(
+                    modifier = Modifier.graphicsLayer {
                         scaleX = scale.value
                         scaleY = scale.value
                         rotationZ = rotation.value
                     }
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(Color.White),
-                contentAlignment = Alignment.Center
-            ) {
-                FourPointStar(color = Color.Black, modifier = Modifier.size(46.dp))
-            }
-            Spacer(Modifier.height(24.dp))
-            AnimatedVisibility(
-                visible = textVisible,
-                enter = fadeIn(tween(340)) + slideInVertically(tween(340)) { it / 3 }
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Welcome to Fluix", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(8.dp))
-                    Text("A quiet space for your phone.", color = Color(0xFF9A9AA6), fontSize = 14.sp)
-                    Spacer(Modifier.height(32.dp))
-                    Button(
-                        onClick = onContinue,
-                        colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
-                        shape = RoundedCornerShape(999.dp)
-                    ) {
-                        Text("Continue", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp))
+                ) {
+                    FluixTopCapsuleEmblem(accent = accent)
+                }
+                Spacer(Modifier.height(24.dp))
+                AnimatedVisibility(
+                    visible = textVisible,
+                    enter = fadeIn(tween(340)) + slideInVertically(tween(340)) { it / 3 }
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Welcome to Fluix", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(8.dp))
+                        Text("Custom home & widgets", color = Color(0xFF9A9AA6), fontSize = 14.sp)
+                        Spacer(Modifier.height(32.dp))
+                        Button(
+                            onClick = onContinue,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = accent,
+                                contentColor = if (accent.luminance() > 0.78f) Color.Black else Color.White
+                            ),
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Text("Continue", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                        }
                     }
                 }
             }
@@ -291,7 +511,7 @@ private fun WelcomeScreen(prefs: Prefs, onContinue: () -> Unit) {
 }
 
 @Composable
-private fun LoadingScreen(onDone: () -> Unit) {
+private fun LoadingScreen(accent: Color, onDone: () -> Unit) {
     val infinite = rememberInfiniteTransition(label = "loading_pulse")
     val starScale by infinite.animateFloat(
         initialValue = 0.88f,
@@ -310,9 +530,10 @@ private fun LoadingScreen(onDone: () -> Unit) {
             .background(Color.Black),
         contentAlignment = Alignment.Center
     ) {
+        FluixCosmicBackdrop()
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Box(contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(56.dp))
+                CircularProgressIndicator(color = accent, strokeWidth = 2.dp, modifier = Modifier.size(56.dp))
                 FourPointStar(
                     color = Color.White,
                     modifier = Modifier
@@ -367,51 +588,37 @@ private fun SettingsHost(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .systemBarsPadding()
     ) {
-        // Persistent Top Header
-        AnimatedContent(
-            targetState = route == SettingsRoute.MENU,
-            transitionSpec = { fadeIn(fluixTween(prefs, 200)) togetherWith fadeOut(fluixTween(prefs, 160)) },
-            label = "header_bar"
-        ) { isMenu ->
-            if (isMenu) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 18.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(52.dp)
-                            .clip(RoundedCornerShape(15.dp))
-                            .background(Color.White),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        FourPointStar(color = Color.Black, modifier = Modifier.size(28.dp))
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Text("Fluix", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                    Text("Minimal launcher & settings hub", color = Color(0xFF9A9AA6), fontSize = 12.sp)
-                }
-            } else {
+        FluixCosmicBackdrop()
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .systemBarsPadding()
+        ) {
+            // Sub-screen Back Bar (hidden on Main Menu to preserve exact clean hero aesthetic)
+            AnimatedVisibility(
+                visible = route != SettingsRoute.MENU,
+                enter = fadeIn(fluixTween(prefs, 180)) + expandVertically(fluixTween(prefs, 200)),
+                exit = fadeOut(fluixTween(prefs, 140)) + shrinkVertically(fluixTween(prefs, 160))
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 14.dp),
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Box(
                         modifier = Modifier
                             .size(38.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFF1A1A20))
+                            .background(Color(0xFF16161C))
+                            .border(1.dp, Color.White.copy(alpha = 0.1f), CircleShape)
                             .clickable { route = SettingsRoute.MENU },
                         contentAlignment = Alignment.Center
                     ) {
@@ -428,175 +635,203 @@ private fun SettingsHost(
                     }
                 }
             }
-        }
 
-        // Animated Navigation between Main Menu and Feature Sub-screens
-        AnimatedContent(
-            targetState = route,
-            transitionSpec = {
-                val offsetSpec = fluixIntOffsetSpring(prefs)
-                val fadeSpec = fluixTween<Float>(prefs, 220)
-                if (targetState == SettingsRoute.MENU) {
-                    (slideInHorizontally(offsetSpec) { -it / 3 } + fadeIn(fadeSpec) + scaleIn(initialScale = 0.96f, animationSpec = fluixFloatSpring(prefs))) togetherWith
-                        (slideOutHorizontally(offsetSpec) { it / 2 } + fadeOut(fadeSpec))
+            AnimatedContent(
+                targetState = route,
+                transitionSpec = {
+                    val offsetSpec = fluixIntOffsetSpring(prefs)
+                    val fadeSpec = fluixTween<Float>(prefs, 220)
+                    if (targetState == SettingsRoute.MENU) {
+                        (slideInHorizontally(offsetSpec) { -it / 3 } + fadeIn(fadeSpec) + scaleIn(initialScale = 0.96f, animationSpec = fluixFloatSpring(prefs))) togetherWith
+                            (slideOutHorizontally(offsetSpec) { it / 2 } + fadeOut(fadeSpec))
+                    } else {
+                        (slideInHorizontally(offsetSpec) { it / 2 } + fadeIn(fadeSpec) + scaleIn(initialScale = 0.96f, animationSpec = fluixFloatSpring(prefs))) togetherWith
+                            (slideOutHorizontally(offsetSpec) { -it / 3 } + fadeOut(fadeSpec))
+                    }
+                },
+                modifier = Modifier.weight(1f),
+                label = "settings_route"
+            ) { activeRoute ->
+                if (activeRoute == SettingsRoute.MENU) {
+                    val homeItems = remember(refreshTick) { prefs.homeItems() }
+                    val iconItemCount = remember(homeItems) { homeItems.count { it.type != HomeItemType.WIDGET } }
+                    val widgetCount = remember(homeItems) { homeItems.count { it.type == HomeItemType.WIDGET } }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 20.dp, vertical = 18.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 380.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Spacer(Modifier.height(12.dp))
+                            FluixTopCapsuleEmblem(accent = accent)
+                            Spacer(Modifier.height(14.dp))
+                            Text(
+                                text = "Fluix",
+                                color = Color.White,
+                                fontSize = 30.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.6).sp
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "Custom home & widgets",
+                                color = Color(0xFFA0A0AC),
+                                fontSize = 13.sp
+                            )
+                            Spacer(Modifier.height(26.dp))
+
+                            // Card 1: Full-width glowing accent primary card
+                            GlowingHeroMenuCard(
+                                prefs = prefs,
+                                accent = accent,
+                                icon = Icons.Outlined.DashboardCustomize,
+                                title = "Customize",
+                                subtitle = "Pinning, grid & widgets",
+                                onClick = { route = SettingsRoute.HOME_PINS }
+                            )
+
+                            Spacer(Modifier.height(12.dp))
+
+                            // Card 2 & 3: 2-Column dark metallic glass bento cards
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                BentoGlassMenuCard(
+                                    index = 0,
+                                    prefs = prefs,
+                                    icon = Icons.Outlined.Settings,
+                                    title = "Settings",
+                                    subtitle = "Motion & look",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { route = SettingsRoute.LOOK_MOTION }
+                                )
+                                BentoGlassMenuCard(
+                                    index = 1,
+                                    prefs = prefs,
+                                    icon = Icons.Outlined.GridView,
+                                    title = "Others",
+                                    subtitle = "Vault & updates",
+                                    modifier = Modifier.weight(1f),
+                                    onClick = { route = SettingsRoute.OTHERS }
+                                )
+                            }
+
+                            Spacer(Modifier.height(12.dp))
+
+                            // Card 4: Full-width bottom Launch card
+                            LaunchRowGlassCard(
+                                index = 2,
+                                prefs = prefs,
+                                icon = Icons.Outlined.RocketLaunch,
+                                title = "Launch",
+                                subtitle = if (isDefaultHome) "Launcher hub" else "Set as default Home",
+                                onClick = {
+                                    if (isDefaultHome) {
+                                        openFluixHome(context)
+                                    } else {
+                                        runCatching { context.startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) }
+                                    }
+                                }
+                            )
+
+                            Spacer(Modifier.height(20.dp))
+                            Text(
+                                text = "$iconItemCount icons · $widgetCount widgets saved",
+                                color = Color(0xFF7D7D89),
+                                fontSize = 12.sp
+                            )
+                            Spacer(Modifier.height(12.dp))
+                        }
+                    }
                 } else {
-                    (slideInHorizontally(offsetSpec) { it / 2 } + fadeIn(fadeSpec) + scaleIn(initialScale = 0.96f, animationSpec = fluixFloatSpring(prefs))) togetherWith
-                        (slideOutHorizontally(offsetSpec) { -it / 3 } + fadeOut(fadeSpec))
-                }
-            },
-            modifier = Modifier.weight(1f),
-            label = "settings_route"
-        ) { activeRoute ->
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 18.dp, vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                when (activeRoute) {
-                    SettingsRoute.MENU -> {
-                        val homeCount = remember(refreshTick) { prefs.homeItems().size }
-                        val privateCount = remember(refreshTick) { prefs.privatePackages().size }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 18.dp, vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        when (activeRoute) {
+                            SettingsRoute.HOME_PINS -> {
+                                LauncherSetupCard(
+                                    prefs = prefs,
+                                    accent = accent,
+                                    isDefaultHome = isDefaultHome
+                                )
+                                ShortcutPinningSection(
+                                    prefs = prefs,
+                                    accent = accent,
+                                    isDefaultHome = isDefaultHome,
+                                    onPinsChanged = onPrefsChanged
+                                )
+                                HomeLayoutAndGesturesSection(
+                                    prefs = prefs,
+                                    accent = accent,
+                                    onChanged = onPrefsChanged
+                                )
+                            }
 
-                        // Hero White Primary Card (inspired by Panel 5)
-                        HeroActionCard(
-                            prefs = prefs,
-                            icon = if (isDefaultHome) Icons.Default.RocketLaunch else Icons.Default.Home,
-                            title = if (isDefaultHome) "Open Home screen" else "Set as default Home",
-                            subtitle = if (isDefaultHome) {
-                                "Fluix is your active Home · $homeCount item${if (homeCount == 1) "" else "s"} pinned"
-                            } else {
-                                "Tap to enable Home grid & shortcut pinning"
-                            },
-                            onClick = {
-                                if (isDefaultHome) {
-                                    openFluixHome(context)
-                                } else {
-                                    runCatching { context.startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) }
+                            SettingsRoute.LOOK_MOTION -> {
+                                LookAndMotionSection(
+                                    prefs = prefs,
+                                    accent = accent,
+                                    onAccentChanged = onPrefsChanged
+                                )
+                            }
+
+                            SettingsRoute.OTHERS -> {
+                                PrivateAppsSection(
+                                    prefs = prefs,
+                                    accent = accent,
+                                    decipherTriggerTick = decipherRequestTick,
+                                    onRequestBiometric = onRequestBiometric,
+                                    onPrivateChanged = onPrefsChanged
+                                )
+                                BackupSection(prefs = prefs, onRestored = onPrefsChanged)
+                                UpdateSection(prefs = prefs, accent = accent)
+                                SectionCard("First Launch") {
+                                    OutlinedButton(
+                                        onClick = onReplayWelcome,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text("Replay welcome animation", color = Color.White)
+                                    }
                                 }
                             }
-                        )
 
-                        // Bento Two-Column Feature Row
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            BentoMenuCard(
-                                index = 0,
-                                prefs = prefs,
-                                icon = Icons.Default.Tune,
-                                accent = accent,
-                                title = "Look & Motion",
-                                subtitle = "${prefs.animStyle.label} · ${prefs.iconShape.label}",
-                                modifier = Modifier.weight(1f),
-                                onClick = { route = SettingsRoute.LOOK_MOTION }
-                            )
-                            BentoMenuCard(
-                                index = 1,
-                                prefs = prefs,
-                                icon = Icons.Default.PushPin,
-                                accent = accent,
-                                title = "Pinning",
-                                subtitle = if (prefs.shortcutPinningEnabled) "$homeCount on Home" else "Disabled",
-                                modifier = Modifier.weight(1f),
-                                onClick = { route = SettingsRoute.PINNING }
-                            )
-                        }
-
-                        // Full-Width Glass Menu Cards
-                        MainMenuCard(
-                            index = 2,
-                            prefs = prefs,
-                            icon = Icons.Default.Home,
-                            accent = accent,
-                            title = "Home, Grid & Gestures",
-                            subtitle = "${prefs.homeCols}×${prefs.homeRows} grid · ${prefs.homePageCount} page${if (prefs.homePageCount == 1) "" else "s"} · ${if (isDefaultHome) "Active" else "Setup"}",
-                            onClick = { route = SettingsRoute.LAUNCHER }
-                        )
-                        MainMenuCard(
-                            index = 3,
-                            prefs = prefs,
-                            icon = Icons.Default.Lock,
-                            accent = accent,
-                            title = "Private & Hidden",
-                            subtitle = "$privateCount private · ${prefs.hiddenPackages().size} hidden",
-                            onClick = { route = SettingsRoute.PRIVATE }
-                        )
-                        MainMenuCard(
-                            index = 4,
-                            prefs = prefs,
-                            icon = Icons.Default.SystemUpdate,
-                            accent = accent,
-                            title = "Backup & Updates",
-                            subtitle = "Build #${BuildConfig.BUILD} · JSON & OTA",
-                            onClick = { route = SettingsRoute.BACKUP_UPDATES }
-                        )
-                    }
-
-                    SettingsRoute.LAUNCHER -> {
-                        LauncherSetupCard(
-                            prefs = prefs,
-                            accent = accent,
-                            isDefaultHome = isDefaultHome
-                        )
-                        HomeLayoutAndGesturesSection(
-                            prefs = prefs,
-                            accent = accent,
-                            onChanged = onPrefsChanged
-                        )
-                    }
-
-                    SettingsRoute.PINNING -> {
-                        ShortcutPinningSection(
-                            prefs = prefs,
-                            accent = accent,
-                            isDefaultHome = isDefaultHome,
-                            onPinsChanged = onPrefsChanged
-                        )
-                    }
-
-                    SettingsRoute.LOOK_MOTION -> {
-                        LookAndMotionSection(
-                            prefs = prefs,
-                            accent = accent,
-                            onAccentChanged = onPrefsChanged
-                        )
-                    }
-
-                    SettingsRoute.PRIVATE -> {
-                        PrivateAppsSection(
-                            prefs = prefs,
-                            accent = accent,
-                            decipherTriggerTick = decipherRequestTick,
-                            onRequestBiometric = onRequestBiometric,
-                            onPrivateChanged = onPrefsChanged
-                        )
-                    }
-
-                    SettingsRoute.BACKUP_UPDATES -> {
-                        BackupSection(prefs = prefs, onRestored = onPrefsChanged)
-                        UpdateSection(prefs = prefs, accent = accent)
-                        SectionCard("First Launch") {
-                            OutlinedButton(
-                                onClick = onReplayWelcome,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("Replay welcome animation", color = Color.White)
+                            SettingsRoute.PRIVATE -> {
+                                PrivateAppsSection(
+                                    prefs = prefs,
+                                    accent = accent,
+                                    decipherTriggerTick = decipherRequestTick,
+                                    onRequestBiometric = onRequestBiometric,
+                                    onPrivateChanged = onPrefsChanged
+                                )
                             }
+
+                            SettingsRoute.MENU -> Unit
                         }
+                        Spacer(Modifier.height(24.dp))
                     }
                 }
-                Spacer(Modifier.height(24.dp))
             }
         }
     }
 }
 
 @Composable
-private fun HeroActionCard(
+private fun GlowingHeroMenuCard(
     prefs: Prefs,
+    accent: Color,
     icon: ImageVector,
     title: String,
     subtitle: String,
@@ -609,49 +844,77 @@ private fun HeroActionCard(
         animationSpec = fluixFloatSpring(prefs),
         label = "hero_scale"
     )
+    val contentTint = if (accent.luminance() > 0.78f) Color.Black else Color.White
 
-    Surface(
-        color = Color.White,
-        shape = RoundedCornerShape(22.dp),
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
+            .shadow(
+                elevation = 24.dp,
+                shape = RoundedCornerShape(22.dp),
+                ambientColor = accent.copy(alpha = 0.55f),
+                spotColor = accent.copy(alpha = 0.65f)
+            )
             .clip(RoundedCornerShape(22.dp))
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(
+                        accent.copy(alpha = 0.92f),
+                        accent
+                    ),
+                    start = Offset(0f, 0f),
+                    end = Offset(900f, 220f)
+                )
+            )
+            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(22.dp))
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 18.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFF141418)),
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(13.dp))
+                    .background(contentTint.copy(alpha = 0.18f)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                Icon(icon, contentDescription = null, tint = contentTint, modifier = Modifier.size(21.dp))
             }
             Column(modifier = Modifier.weight(1f)) {
-                Text(title, color = Color.Black, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text(title, color = contentTint, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(2.dp))
-                Text(subtitle, color = Color(0xFF52525B), fontSize = 12.sp)
+                Text(
+                    subtitle,
+                    color = contentTint.copy(alpha = 0.85f),
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
-            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = Color(0xFF52525B))
+            Icon(
+                Icons.Default.ChevronRight,
+                contentDescription = null,
+                tint = contentTint.copy(alpha = 0.9f),
+                modifier = Modifier.size(18.dp)
+            )
         }
     }
 }
 
 @Composable
-private fun BentoMenuCard(
+private fun BentoGlassMenuCard(
     index: Int,
     prefs: Prefs,
     icon: ImageVector,
-    accent: Color,
     title: String,
     subtitle: String,
     modifier: Modifier = Modifier,
@@ -676,43 +939,56 @@ private fun BentoMenuCard(
         enter = fadeIn(fluixTween(prefs, 220)) + slideInVertically(fluixIntOffsetSpring(prefs)) { it / 3 },
         modifier = modifier
     ) {
-        Surface(
-            color = Color(0xFF141418),
-            shape = RoundedCornerShape(20.dp),
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .graphicsLayer {
                     scaleX = scale
                     scaleY = scale
                 }
-                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(20.dp))
-                .clip(RoundedCornerShape(20.dp))
+                .clip(RoundedCornerShape(22.dp))
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color(0xFF1A1A20), Color(0xFF0C0C10))
+                    )
+                )
+                .border(1.dp, Color.White.copy(alpha = 0.11f), RoundedCornerShape(22.dp))
                 .clickable(interactionSource = interaction, indication = null, onClick = onClick)
         ) {
-            Column(modifier = Modifier.padding(16.dp)) {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
-                    Icon(Icons.Default.ChevronRight, contentDescription = null, tint = Color(0xFF6E6E7A), modifier = Modifier.size(16.dp))
+                    Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(21.dp))
+                    Icon(
+                        Icons.Default.ChevronRight,
+                        contentDescription = null,
+                        tint = Color(0xFF7D7D89),
+                        modifier = Modifier.size(16.dp)
+                    )
                 }
                 Spacer(Modifier.height(14.dp))
                 Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(2.dp))
-                Text(subtitle, color = Color(0xFF9A9AA6), fontSize = 11.sp, maxLines = 1)
+                Text(
+                    subtitle,
+                    color = Color(0xFF8C8C98),
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
 }
 
 @Composable
-private fun MainMenuCard(
+private fun LaunchRowGlassCard(
     index: Int,
     prefs: Prefs,
     icon: ImageVector,
-    accent: Color,
     title: String,
     subtitle: String,
     onClick: () -> Unit
@@ -726,30 +1002,35 @@ private fun MainMenuCard(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.95f else 1f,
+        targetValue = if (pressed) 0.97f else 1f,
         animationSpec = fluixFloatSpring(prefs),
-        label = "menu_card_scale"
+        label = "launch_card_scale"
     )
 
     AnimatedVisibility(
         visible = visible,
         enter = fadeIn(fluixTween(prefs, 220)) + slideInVertically(fluixIntOffsetSpring(prefs)) { it / 3 }
     ) {
-        Surface(
-            color = Color(0xFF141418),
-            shape = RoundedCornerShape(20.dp),
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .graphicsLayer {
                     scaleX = scale
                     scaleY = scale
                 }
-                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(20.dp))
-                .clip(RoundedCornerShape(20.dp))
+                .clip(RoundedCornerShape(22.dp))
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color(0xFF16161C), Color(0xFF0B0B0E))
+                    )
+                )
+                .border(1.dp, Color.White.copy(alpha = 0.11f), RoundedCornerShape(22.dp))
                 .clickable(interactionSource = interaction, indication = null, onClick = onClick)
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
@@ -757,17 +1038,29 @@ private fun MainMenuCard(
                     modifier = Modifier
                         .size(40.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFF1F1F26)),
+                        .background(Color(0xFF1F1F26))
+                        .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
+                    Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(19.dp))
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(2.dp))
-                    Text(subtitle, color = Color(0xFF9A9AA6), fontSize = 12.sp)
+                    Text(
+                        subtitle,
+                        color = Color(0xFF8C8C98),
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
-                Icon(Icons.Default.ChevronRight, contentDescription = null, tint = Color(0xFF6E6E7A))
+                Icon(
+                    Icons.Default.ChevronRight,
+                    contentDescription = null,
+                    tint = Color(0xFF7D7D89),
+                    modifier = Modifier.size(16.dp)
+                )
             }
         }
     }
@@ -780,12 +1073,13 @@ private fun LauncherSetupCard(
     isDefaultHome: Boolean
 ) {
     val context = LocalContext.current
+    val buttonContentTint = if (accent.luminance() > 0.78f) Color.Black else Color.White
     SectionCard("Default Home App") {
         Text(
             if (isDefaultHome) {
-                "Fluix is active as your default Home app. Added apps, pinned shortcuts, and 1×1 icon widgets automatically fill the top-leftmost open spot on your 5×6 Home grid."
+                "Fluix is active as your default Home app. Added apps, pinned shortcuts, and widgets automatically fill the top-leftmost open spot on your ${prefs.homeCols}×${prefs.homeRows} Home grid."
             } else {
-                "Choose Fluix as your default Home app so your Home button opens the Fluix Home grid and enables shortcut & icon-changer pinning."
+                "Choose Fluix as your default Home app so your Home button opens the Fluix Home grid and enables shortcut & widget pinning."
             },
             color = Color(0xFF9A9AA6),
             fontSize = 13.sp,
@@ -798,7 +1092,7 @@ private fun LauncherSetupCard(
                     context.startActivity(Intent(Settings.ACTION_HOME_SETTINGS))
                 }
             },
-            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.Black),
+            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = buttonContentTint),
             shape = RoundedCornerShape(999.dp),
             modifier = Modifier.fillMaxWidth().height(46.dp)
         ) {

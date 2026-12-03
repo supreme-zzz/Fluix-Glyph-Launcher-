@@ -278,11 +278,11 @@ class Prefs(context: Context) {
         set(v) = sp.edit().putBoolean("lightweight_mode", v).apply()
 
     var accentHue: Float
-        get() = sp.getFloat("accent_hue", 210f).coerceIn(0f, 360f)
+        get() = sp.getFloat("accent_hue", 348f).coerceIn(0f, 360f)
         set(v) = sp.edit().putFloat("accent_hue", v.coerceIn(0f, 360f)).apply()
 
     var accentSaturation: Float
-        get() = sp.getFloat("accent_saturation", 0f).coerceIn(0f, 1f)
+        get() = sp.getFloat("accent_saturation", 0.90f).coerceIn(0f, 1f)
         set(v) = sp.edit().putFloat("accent_saturation", v.coerceIn(0f, 1f)).apply()
 
     var drawerAlpha: Float
