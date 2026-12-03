@@ -243,11 +243,16 @@ class PinActivity : ComponentActivity() {
                                     }
                                 }
 
-                                val iconPath = if (finalBmp != null) {
+                                val saveBmp = if (finalBmp != null && chosenCols == 1 && chosenRows == 1) {
+                                    trimSquareShortcutBitmap(finalBmp)
+                                } else {
+                                    finalBmp
+                                }
+                                val iconPath = if (saveBmp != null) {
                                     saveCustomIconBitmap(
                                         this,
                                         "sc_${info.`package`}_${info.id}_${System.currentTimeMillis()}",
-                                        finalBmp
+                                        saveBmp
                                     )
                                 } else {
                                     ""
@@ -456,8 +461,13 @@ class PinActivity : ComponentActivity() {
                     isWidget = false
                 ),
                 onConfirm = { chosenCols, chosenRows ->
-                    val iconPath = if (bmp != null) {
-                        saveCustomIconBitmap(this, "sc_${legacyId}_${System.currentTimeMillis()}", bmp)
+                    val saveBmp = if (bmp != null && chosenCols == 1 && chosenRows == 1) {
+                        trimSquareShortcutBitmap(bmp)
+                    } else {
+                        bmp
+                    }
+                    val iconPath = if (saveBmp != null) {
+                        saveCustomIconBitmap(this, "sc_${legacyId}_${System.currentTimeMillis()}", saveBmp)
                     } else {
                         ""
                     }
@@ -552,9 +562,17 @@ private fun PinConfirmationSheet(
 ) {
     val scope = rememberCoroutineScope()
     val anim = remember { Animatable(0f) }
-    val previewImage = remember(preview.icon) { preview.icon?.asImageBitmap() }
     var colSpan by remember { mutableIntStateOf(preview.initialCols.coerceIn(1, prefs.homeCols)) }
     var rowSpan by remember { mutableIntStateOf(preview.initialRows.coerceIn(1, prefs.homeRows)) }
+    val previewImage = remember(preview.icon, preview.isWidget, colSpan, rowSpan) {
+        val raw = preview.icon ?: return@remember null
+        val display = if (!preview.isWidget && colSpan == 1 && rowSpan == 1) {
+            trimSquareShortcutBitmap(raw)
+        } else {
+            raw
+        }
+        display.asImageBitmap()
+    }
     val buttonContentTint = if (accent.luminance() > 0.78f) Color.Black else Color.White
 
     LaunchedEffect(Unit) {
@@ -650,7 +668,7 @@ private fun PinConfirmationSheet(
                         Image(
                             bitmap = previewImage,
                             contentDescription = preview.title,
-                            contentScale = if (colSpan > 1 || rowSpan > 1) ContentScale.Crop else ContentScale.Fit,
+                            contentScale = ContentScale.Crop,
                             filterQuality = FilterQuality.High,
                             colorFilter = null,
                             modifier = Modifier

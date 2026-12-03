@@ -395,7 +395,6 @@ fun PrivateAppsSection(
 ) {
     val context = LocalContext.current
     var privateSet by remember { mutableStateOf(prefs.privatePackages()) }
-    var hiddenCount by remember { mutableIntStateOf(prefs.hiddenPackages().size) }
     var unlocked by remember { mutableStateOf(decipherForceUnlock) }
     var hasPasscode by remember { mutableStateOf(prefs.hasPrivatePasscode()) }
     var biometricEnabled by remember { mutableStateOf(prefs.privateBiometricEnabled) }
@@ -406,6 +405,7 @@ fun PrivateAppsSection(
     var showAddApps by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf("") }
     var installedApps by remember { mutableStateOf<List<AppEntry>>(emptyList()) }
+    val btnContentTint = if (accent.luminance() > 0.78f) Color.Black else Color.White
 
     val notifPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -458,7 +458,7 @@ fun PrivateAppsSection(
         }
     }
 
-    SectionCard("Private Vault") {
+    SectionCard("Stealth") {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -476,13 +476,13 @@ fun PrivateAppsSection(
                 )
                 Column {
                     Text(
-                        if (unlocked) "Vault unlocked (${privateSet.size} private)" else "Private apps hidden in Settings",
+                        if (unlocked) "Stealth unlocked (${privateSet.size} apps)" else "Stealth locked",
                         color = Color.White,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium
                     )
                     Text(
-                        "Long-press any app in Drawer → Private to hide it here",
+                        "Accessible only through Decipher",
                         color = Color(0xFF9A9AA6),
                         fontSize = 11.sp
                     )
@@ -595,7 +595,7 @@ fun PrivateAppsSection(
                                     }
                                 }
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.Black),
+                            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = btnContentTint),
                             shape = RoundedCornerShape(999.dp),
                             modifier = Modifier.weight(1.4f)
                         ) {
@@ -824,7 +824,7 @@ fun PrivateAppsSection(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            "No private apps yet. Add apps below or long-press any app in the drawer → Private.",
+                            "No apps in Stealth yet. Tap below to add apps.",
                             color = Color(0xFF9A9AA6),
                             fontSize = 12.sp,
                             lineHeight = 17.sp,
@@ -877,7 +877,7 @@ fun PrivateAppsSection(
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.size(6.dp))
-                    Text(if (showAddApps) "Hide app picker" else "Hide an app in Private", color = Color.White, fontSize = 12.sp)
+                    Text(if (showAddApps) "Done picking apps" else "Add app to Stealth", color = Color.White, fontSize = 12.sp)
                 }
 
                 AnimatedVisibility(
@@ -923,50 +923,13 @@ fun PrivateAppsSection(
                             prefs.clearPrivate()
                             privateSet = emptySet()
                             onPrivateChanged()
-                            Toast.makeText(context, "All private apps restored to drawer", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "All Stealth apps restored to drawer", Toast.LENGTH_SHORT).show()
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Unhide all private apps", color = Color.White)
+                        Text("Restore all from Stealth", color = Color.White)
                     }
                 }
-            }
-        }
-    }
-
-    Spacer(Modifier.height(12.dp))
-    SectionCard("Hidden Drawer Apps") {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Icon(Icons.Default.VisibilityOff, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
-            Text(
-                "$hiddenCount hidden app${if (hiddenCount == 1) "" else "s"} from drawer",
-                color = Color.White,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium
-            )
-        }
-        Spacer(Modifier.height(10.dp))
-        Text(
-            "Long-press any app in the drawer and tap Hide to keep it out of sight without moving it into the locked Private vault.",
-            color = Color(0xFF9A9AA6),
-            fontSize = 12.sp,
-            lineHeight = 18.sp
-        )
-        if (hiddenCount > 0) {
-            Spacer(Modifier.height(12.dp))
-            OutlinedButton(
-                onClick = {
-                    prefs.clearHidden()
-                    hiddenCount = 0
-                    onPrivateChanged()
-                    Toast.makeText(context, "Hidden apps restored", Toast.LENGTH_SHORT).show()
-                },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("Restore all hidden apps", color = Color.White)
             }
         }
     }
@@ -1032,6 +995,8 @@ fun HomeLayoutAndGesturesSection(
     var grouping by remember { mutableStateOf(prefs.drawerGrouping) }
     val listenerEnabled = remember { NotificationBadgeStore.isListenerEnabled(context) }
 
+    val chipActiveText = if (accent.luminance() > 0.78f) Color.Black else Color.White
+
     SectionCard("Home Grid & Dock") {
         Text("Grid Columns ($cols)", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
         Spacer(Modifier.height(6.dp))
@@ -1049,7 +1014,7 @@ fun HomeLayoutAndGesturesSection(
                         }
                         .padding(horizontal = 16.dp, vertical = 8.dp)
                 ) {
-                    Text("$value cols", color = if (active) Color.Black else Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text("$value cols", color = if (active) chipActiveText else Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -1071,7 +1036,7 @@ fun HomeLayoutAndGesturesSection(
                         }
                         .padding(horizontal = 16.dp, vertical = 8.dp)
                 ) {
-                    Text("$value rows", color = if (active) Color.Black else Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text("$value rows", color = if (active) chipActiveText else Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -1110,7 +1075,7 @@ fun HomeLayoutAndGesturesSection(
                         }
                         .padding(horizontal = 14.dp, vertical = 8.dp)
                 ) {
-                    Text(mode.label, color = if (active) Color.Black else Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text(mode.label, color = if (active) chipActiveText else Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -1134,7 +1099,7 @@ fun HomeLayoutAndGesturesSection(
                         }
                         .padding(horizontal = 14.dp, vertical = 8.dp)
                 ) {
-                    Text(action.label, color = if (active) Color.Black else Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text(action.label, color = if (active) chipActiveText else Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -1250,7 +1215,7 @@ fun LookAndMotionSection(
                             Icon(
                                 Icons.Default.Check,
                                 contentDescription = sw.name,
-                                tint = Color.Black,
+                                tint = if (sw.color.luminance() > 0.78f) Color.Black else Color.White,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -1291,6 +1256,7 @@ fun LookAndMotionSection(
         Spacer(Modifier.height(10.dp))
         Text("Animation style", color = Color(0xFF9A9AA6), fontSize = 12.sp)
         Spacer(Modifier.height(6.dp))
+        val chipActiveText = if (accent.luminance() > 0.78f) Color.Black else Color.White
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -1310,7 +1276,7 @@ fun LookAndMotionSection(
                     label = "anim_style_bg"
                 )
                 val txtColor by animateColorAsState(
-                    targetValue = if (active) Color.Black else Color.White,
+                    targetValue = if (active) chipActiveText else Color.White,
                     animationSpec = fluixTween(prefs, 200),
                     label = "anim_style_txt"
                 )
@@ -1443,7 +1409,7 @@ fun LookAndMotionSection(
                     label = "shape_bg"
                 )
                 val txtColor by animateColorAsState(
-                    targetValue = if (active) Color.Black else Color.White,
+                    targetValue = if (active) chipActiveText else Color.White,
                     animationSpec = fluixTween(prefs, 200),
                     label = "shape_txt"
                 )

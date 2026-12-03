@@ -107,6 +107,48 @@ fun drawableToSoftwareBitmap(drawable: Drawable, sizePx: Int = 512): Bitmap {
     return out
 }
 
+fun trimSquareShortcutBitmap(bmp: Bitmap): Bitmap {
+    val safeBmp = ensureSoftwareBitmap(bmp)
+    val w = safeBmp.width
+    val h = safeBmp.height
+    if (w < 8 || h < 8) return safeBmp
+
+    val pixels = IntArray(w * h)
+    safeBmp.getPixels(pixels, 0, w, 0, 0, w, h)
+
+    var minX = w
+    var minY = h
+    var maxX = -1
+    var maxY = -1
+    for (y in 0 until h) {
+        val rowOffset = y * w
+        for (x in 0 until w) {
+            val alpha = (pixels[rowOffset + x] ushr 24) and 0xFF
+            if (alpha > 20) {
+                if (x < minX) minX = x
+                if (x > maxX) maxX = x
+                if (y < minY) minY = y
+                if (y > maxY) maxY = y
+            }
+        }
+    }
+
+    if (maxX <= minX || maxY <= minY) return safeBmp
+    val cw = maxX - minX + 1
+    val ch = maxY - minY + 1
+    if (cw > w * 0.92f && ch > h * 0.92f) return safeBmp
+
+    val side = maxOf(cw, ch).coerceAtLeast(8)
+    val out = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(out)
+    val srcRect = android.graphics.Rect(minX, minY, maxX + 1, maxY + 1)
+    val dx = (side - cw) / 2
+    val dy = (side - ch) / 2
+    val dstRect = android.graphics.Rect(dx, dy, dx + cw, dy + ch)
+    canvas.drawBitmap(safeBmp, srcRect, dstRect, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+    return out
+}
+
 fun saveCustomIconBitmap(context: Context, key: String, bitmap: Bitmap): String {
     return runCatching {
         val dir = File(context.filesDir, "custom_icons")
@@ -314,16 +356,13 @@ fun launchApp(context: Context, prefs: Prefs, app: AppEntry) {
     context.startActivity(intent)
 }
 
-fun openAppInfo(context: Context, packageName: String, showForceStopHint: Boolean = false) {
+fun openAppInfo(context: Context, packageName: String) {
     runCatching {
         val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
             data = Uri.fromParts("package", packageName, null)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(intent)
-        if (showForceStopHint) {
-            Toast.makeText(context, "Tap Force stop in App info", Toast.LENGTH_SHORT).show()
-        }
     }
 }
 
@@ -340,18 +379,6 @@ fun uninstallApp(context: Context, packageName: String) {
         context.startActivity(intent)
     }.onFailure {
         Toast.makeText(context, "Uninstall not supported for this system app", Toast.LENGTH_SHORT).show()
-    }
-}
-
-fun shareApp(context: Context, appLabel: String, packageName: String) {
-    runCatching {
-        val text = "Check out $appLabel: https://play.google.com/store/apps/details?id=$packageName"
-        val share = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, appLabel)
-            putExtra(Intent.EXTRA_TEXT, text)
-        }
-        context.startActivity(Intent.createChooser(share, "Share $appLabel"))
     }
 }
 
@@ -460,12 +487,26 @@ suspend fun loadHomeShortcutIcons(
     val result = mutableMapOf<String, Bitmap>()
     for (item in items) {
         if (item.customIconPath.isNotBlank()) {
-            loadCustomIconBitmap(item.customIconPath)?.let { result[item.id] = it }
+            loadCustomIconBitmap(item.customIconPath)?.let { raw ->
+                val processed = if (item.type == HomeItemType.SHORTCUT && item.colSpan == 1 && item.rowSpan == 1) {
+                    trimSquareShortcutBitmap(raw)
+                } else {
+                    raw
+                }
+                result[item.id] = processed
+            }
         }
         if (item.type == HomeItemType.FOLDER) {
             for (child in item.children) {
                 if (child.customIconPath.isNotBlank()) {
-                    loadCustomIconBitmap(child.customIconPath)?.let { result[child.id] = it }
+                    loadCustomIconBitmap(child.customIconPath)?.let { raw ->
+                        val processed = if (child.type == HomeItemType.SHORTCUT) {
+                            trimSquareShortcutBitmap(raw)
+                        } else {
+                            raw
+                        }
+                        result[child.id] = processed
+                    }
                 }
             }
         }
@@ -492,7 +533,12 @@ suspend fun loadHomeShortcutIcons(
                         ?: runCatching { la.getShortcutBadgedIconDrawable(it, dpi) }.getOrNull()
                 }
                 if (drawable != null) {
-                    result[item.id] = drawableToSoftwareBitmap(drawable, 192)
+                    val raw = drawableToSoftwareBitmap(drawable, 192)
+                    result[item.id] = if (item.colSpan == 1 && item.rowSpan == 1) {
+                        trimSquareShortcutBitmap(raw)
+                    } else {
+                        raw
+                    }
                 }
             }
         } else if (item.type == HomeItemType.FOLDER) {
@@ -509,7 +555,9 @@ suspend fun loadHomeShortcutIcons(
                             ?: runCatching { la.getShortcutIconDrawable(it, 0) }.getOrNull()
                             ?: runCatching { la.getShortcutBadgedIconDrawable(it, dpi) }.getOrNull()
                     }
-                    if (drawable != null) result[child.id] = drawableToSoftwareBitmap(drawable, 192)
+                    if (drawable != null) {
+                        result[child.id] = trimSquareShortcutBitmap(drawableToSoftwareBitmap(drawable, 192))
+                    }
                 }
             }
         }

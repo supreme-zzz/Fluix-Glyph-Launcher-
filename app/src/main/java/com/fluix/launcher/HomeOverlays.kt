@@ -42,14 +42,10 @@ import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.Button
@@ -78,6 +74,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -301,28 +298,22 @@ fun DrawerAppActionSheet(
     app: AppEntry,
     onHome: Boolean,
     onDock: Boolean,
-    isPrivate: Boolean,
-    isHidden: Boolean,
     prefs: Prefs,
     accent: Color,
     iconShape: Shape,
     onOpenApp: () -> Unit,
     onToggleHome: () -> Unit,
     onToggleDock: () -> Unit,
-    onPlaceOnHome: () -> Unit,
     onLaunchShortcut: (ShortcutOption) -> Unit,
     onPinShortcut: (ShortcutOption) -> Unit,
-    onTogglePrivate: () -> Unit,
-    onToggleHidden: () -> Unit,
-    onShare: () -> Unit,
     onOpenAppInfo: () -> Unit,
-    onForceStop: () -> Unit,
     onUninstall: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val anim = remember(app.componentName) { Animatable(0f) }
     var shortcuts by remember(app.packageName) { mutableStateOf<List<ShortcutOption>>(emptyList()) }
+    val primaryBtnTint = if (accent.luminance() > 0.78f) Color.Black else Color.White
 
     LaunchedEffect(app.componentName) {
         anim.animateTo(1f, fluixFloatSpring(prefs))
@@ -377,13 +368,19 @@ fun DrawerAppActionSheet(
                     Image(
                         bitmap = appImage,
                         contentDescription = app.label,
+                        contentScale = ContentScale.Crop,
                         filterQuality = FilterQuality.High,
                         modifier = Modifier.size(52.dp).clip(iconShape)
                     )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(app.label, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                        Text("${app.categoryName} · ${app.packageName}", color = Color(0xFF9A9AA6), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
+                    Text(
+                        text = app.label,
+                        color = Color.White,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
                     IconButton(onClick = onOpenApp) {
                         Icon(Icons.Default.OpenInNew, contentDescription = "Open", tint = accent)
                     }
@@ -420,6 +417,7 @@ fun DrawerAppActionSheet(
                                         Image(
                                             bitmap = scImage,
                                             contentDescription = sc.label,
+                                            contentScale = ContentScale.Crop,
                                             modifier = Modifier.size(22.dp).clip(CircleShape)
                                         )
                                     }
@@ -437,7 +435,7 @@ fun DrawerAppActionSheet(
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = onToggleHome,
-                        colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.Black),
+                        colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = primaryBtnTint),
                         shape = RoundedCornerShape(999.dp),
                         modifier = Modifier.weight(1f).height(44.dp)
                     ) {
@@ -459,12 +457,7 @@ fun DrawerAppActionSheet(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    ActionPill(Icons.Default.OpenWith, "Place on Home", onPlaceOnHome)
-                    ActionPill(Icons.Default.Lock, if (isPrivate) "Unhide Private" else "Private", onTogglePrivate)
-                    ActionPill(Icons.Default.VisibilityOff, if (isHidden) "Show in Drawer" else "Hide", onToggleHidden)
-                    ActionPill(Icons.Default.Share, "Share", onShare)
                     ActionPill(Icons.Default.Info, "App info", onOpenAppInfo)
-                    ActionPill(Icons.Default.StopCircle, "Force stop", onForceStop)
                     if (app.packageName != context.packageName) {
                         ActionPill(Icons.Default.DeleteOutline, "Uninstall", onUninstall, Color(0xFFF87171))
                     }
@@ -509,8 +502,6 @@ fun HomeItemActionSheet(
     onOpenFolder: () -> Unit,
     onResize: (Int, Int) -> Unit,
     onOpenAppInfo: () -> Unit,
-    onForceStop: () -> Unit,
-    onShare: () -> Unit,
     onUninstall: () -> Unit,
     onRemove: () -> Unit,
     onDismiss: () -> Unit
@@ -561,12 +552,13 @@ fun HomeItemActionSheet(
                     Image(
                         bitmap = previewImage,
                         contentDescription = item.label,
+                        contentScale = ContentScale.Crop,
                         filterQuality = FilterQuality.High,
                         modifier = Modifier.size(56.dp).clip(iconShape)
                     )
                     Spacer(Modifier.height(8.dp))
                 }
-                Text(item.label.ifBlank { item.packageName }, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text(item.label.ifBlank { "Item" }, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 Text(
                     if (item.isDock) "Dock · Slot ${item.col + 1}"
                     else "Page ${item.page + 1} · Row ${item.row + 1}, Col ${item.col + 1} · ${item.colSpan}×${item.rowSpan}",
@@ -645,9 +637,7 @@ fun HomeItemActionSheet(
                         ActionPill(Icons.Default.CreateNewFolder, "New folder", onCreateFolderFromItem)
                     }
                     if (item.type == HomeItemType.APP) {
-                        ActionPill(Icons.Default.Share, "Share", onShare)
                         ActionPill(Icons.Default.Info, "App info", onOpenAppInfo)
-                        ActionPill(Icons.Default.StopCircle, "Force stop", onForceStop)
                         if (item.packageName != context.packageName) {
                             ActionPill(Icons.Default.DeleteOutline, "Uninstall", onUninstall, Color(0xFFF87171))
                         }

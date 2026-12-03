@@ -121,6 +121,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -341,7 +342,6 @@ private fun HomeScreen(
     var selectedHomeItem by remember { mutableStateOf<HomeItem?>(null) }
     var movingHomeItem by remember { mutableStateOf<HomeItem?>(null) }
     var mergingSourceItem by remember { mutableStateOf<HomeItem?>(null) }
-    var placingDrawerApp by remember { mutableStateOf<AppEntry?>(null) }
     var draggingDrawerApp by remember { mutableStateOf<AppEntry?>(null) }
     var dragFingerPos by remember { mutableStateOf(Offset.Zero) }
     var gridBounds by remember { mutableStateOf(Rect.Zero) }
@@ -515,7 +515,6 @@ private fun HomeScreen(
             selectedHomeItem = null
             movingHomeItem = null
             mergingSourceItem = null
-            placingDrawerApp = null
             openFolderId = null
             emptySpaceSlot = null
             widgetPickerOpen = false
@@ -582,7 +581,6 @@ private fun HomeScreen(
                     selectedHomeItem = null
                     movingHomeItem = null
                     mergingSourceItem = null
-                    placingDrawerApp = null
                     openFolderId = null
                     emptySpaceSlot = null
                     widgetPickerOpen = false
@@ -644,7 +642,6 @@ private fun HomeScreen(
             recentsOpen ||
             movingHomeItem != null ||
             mergingSourceItem != null ||
-            placingDrawerApp != null ||
             editHomeMode
     ) {
         when {
@@ -658,7 +655,6 @@ private fun HomeScreen(
             recentsOpen -> recentsOpen = false
             movingHomeItem != null -> movingHomeItem = null
             mergingSourceItem != null -> mergingSourceItem = null
-            placingDrawerApp != null -> placingDrawerApp = null
             editHomeMode -> editHomeMode = false
             quickSettingsOpen -> quickSettingsOpen = false
             query.isNotEmpty() -> query = ""
@@ -728,7 +724,6 @@ private fun HomeScreen(
                         drawerProgressProvider = { drawerProgress.value },
                         movingHomeItem = movingHomeItem,
                         mergingSourceItem = mergingSourceItem,
-                        placingDrawerApp = placingDrawerApp,
                         editHomeMode = editHomeMode,
                         onGridBounds = { gridBounds = it },
                         onDockBounds = { dockBounds = it },
@@ -752,7 +747,6 @@ private fun HomeScreen(
                         onDoneMode = {
                             movingHomeItem = null
                             mergingSourceItem = null
-                            placingDrawerApp = null
                             editHomeMode = false
                         },
                         onLongPressEmpty = { slot ->
@@ -761,32 +755,15 @@ private fun HomeScreen(
                         },
                         onTapEmptySlot = { page, row, col, isDock ->
                             val moving = movingHomeItem
-                            val placing = placingDrawerApp
-                            when {
-                                moving != null -> {
-                                    prefs.moveHomeItem(moving.id, page, row, col, toDock = isDock)
-                                    homeItems = prefs.homeItems()
-                                    movingHomeItem = null
-                                }
-                                placing != null -> {
-                                    prefs.addHomeApp(
-                                        placing.packageName,
-                                        placing.componentName,
-                                        placing.label,
-                                        page = page,
-                                        row = row,
-                                        col = col,
-                                        toDock = isDock
-                                    )
-                                    homeItems = prefs.homeItems()
-                                    placingDrawerApp = null
-                                }
+                            if (moving != null) {
+                                prefs.moveHomeItem(moving.id, page, row, col, toDock = isDock)
+                                homeItems = prefs.homeItems()
+                                movingHomeItem = null
                             }
                         },
                         onTapHomeItem = { tapped ->
                             val moving = movingHomeItem
                             val merging = mergingSourceItem
-                            val placing = placingDrawerApp
                             when {
                                 merging != null -> {
                                     if (prefs.mergeItemsIntoFolder(merging.id, tapped.id)) {
@@ -805,24 +782,6 @@ private fun HomeScreen(
                                     }
                                     homeItems = prefs.homeItems()
                                     movingHomeItem = null
-                                }
-                                placing != null -> {
-                                    if (tapped.type == HomeItemType.FOLDER) {
-                                        prefs.addChildToFolder(
-                                            tapped.id,
-                                            HomeFolderChild(
-                                                id = "app:${placing.componentName}",
-                                                type = HomeItemType.APP,
-                                                packageName = placing.packageName,
-                                                componentName = placing.componentName,
-                                                label = placing.label
-                                            )
-                                        )
-                                    } else {
-                                        prefs.addHomeApp(placing.packageName, placing.componentName, placing.label, page = tapped.page)
-                                    }
-                                    homeItems = prefs.homeItems()
-                                    placingDrawerApp = null
                                 }
                                 editHomeMode -> selectedHomeItem = tapped
                                 tapped.type == HomeItemType.FOLDER -> openFolderId = tapped.id
@@ -1068,8 +1027,6 @@ private fun HomeScreen(
                 app = drawerApp,
                 onHome = isOnHome,
                 onDock = isOnDock,
-                isPrivate = drawerApp.packageName in privateSet,
-                isHidden = drawerApp.packageName in hiddenSet,
                 prefs = prefs,
                 accent = accent,
                 iconShape = iconShape,
@@ -1099,11 +1056,6 @@ private fun HomeScreen(
                     homeItems = prefs.homeItems()
                     selectedDrawerApp = null
                 },
-                onPlaceOnHome = {
-                    placingDrawerApp = drawerApp
-                    selectedDrawerApp = null
-                    closeDrawer()
-                },
                 onLaunchShortcut = { sc ->
                     selectedDrawerApp = null
                     launchDeepShortcut(context, prefs, sc.packageName, sc.id)
@@ -1114,7 +1066,7 @@ private fun HomeScreen(
                         saveCustomIconBitmap(
                             context,
                             "sc_${sc.packageName}_${sc.id}_${System.currentTimeMillis()}",
-                            bmp
+                            trimSquareShortcutBitmap(bmp)
                         )
                     }.orEmpty()
                     prefs.addHomeShortcut(
@@ -1128,27 +1080,9 @@ private fun HomeScreen(
                     selectedDrawerApp = null
                     Toast.makeText(context, "Pinned ${sc.label} to Home", Toast.LENGTH_SHORT).show()
                 },
-                onTogglePrivate = {
-                    prefs.togglePrivate(drawerApp.packageName)
-                    privateSet = prefs.privatePackages()
-                    selectedDrawerApp = null
-                },
-                onToggleHidden = {
-                    prefs.toggleHidden(drawerApp.packageName)
-                    hiddenSet = prefs.hiddenPackages()
-                    selectedDrawerApp = null
-                },
-                onShare = {
-                    selectedDrawerApp = null
-                    shareApp(context, drawerApp.label, drawerApp.packageName)
-                },
                 onOpenAppInfo = {
                     selectedDrawerApp = null
                     openAppInfo(context, drawerApp.packageName)
-                },
-                onForceStop = {
-                    selectedDrawerApp = null
-                    openAppInfo(context, drawerApp.packageName, showForceStopHint = true)
                 },
                 onUninstall = {
                     selectedDrawerApp = null
@@ -1205,14 +1139,6 @@ private fun HomeScreen(
                 onOpenAppInfo = {
                     selectedHomeItem = null
                     openAppInfo(context, homeItem.packageName)
-                },
-                onForceStop = {
-                    selectedHomeItem = null
-                    openAppInfo(context, homeItem.packageName, showForceStopHint = true)
-                },
-                onShare = {
-                    selectedHomeItem = null
-                    shareApp(context, homeItem.label, homeItem.packageName)
                 },
                 onUninstall = {
                     selectedHomeItem = null
@@ -1364,8 +1290,10 @@ private fun HomeScreen(
         }
 
         if (recentsOpen) {
-            val recentEntries = remember(prefsTick, apps) {
-                prefs.recentPackages().mapNotNull { pkg -> apps.firstOrNull { it.packageName == pkg } }
+            val recentEntries = remember(prefsTick, apps, privateSet) {
+                prefs.recentPackages()
+                    .filter { it !in privateSet }
+                    .mapNotNull { pkg -> apps.firstOrNull { it.packageName == pkg } }
             }
             RecentAppsSheet(
                 recentApps = recentEntries,
@@ -1431,7 +1359,6 @@ private fun HomeCanvasColumn(
     drawerProgressProvider: () -> Float,
     movingHomeItem: HomeItem?,
     mergingSourceItem: HomeItem?,
-    placingDrawerApp: AppEntry?,
     editHomeMode: Boolean,
     onGridBounds: (Rect) -> Unit,
     onDockBounds: (Rect) -> Unit,
@@ -1448,7 +1375,6 @@ private fun HomeCanvasColumn(
     val activeModeBanner = when {
         mergingSourceItem != null -> "Tap another app or folder to combine with ${mergingSourceItem.label}"
         movingHomeItem != null -> "Tap any slot or folder to place ${movingHomeItem.label}"
-        placingDrawerApp != null -> "Tap any Home or Dock slot to place ${placingDrawerApp.label}"
         editHomeMode -> "Tap any item to move, resize, or remove"
         else -> null
     }
@@ -1463,14 +1389,13 @@ private fun HomeCanvasColumn(
                 scaleX = s
                 scaleY = s
             }
-            .pointerInput(movingHomeItem, mergingSourceItem, placingDrawerApp, editHomeMode) {
+            .pointerInput(movingHomeItem, mergingSourceItem, editHomeMode) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     var triggered = false
                     val startPos = down.position
                     val blocked = movingHomeItem != null ||
                         mergingSourceItem != null ||
-                        placingDrawerApp != null ||
                         editHomeMode
                     while (!triggered) {
                         val event = awaitPointerEvent()
@@ -1586,7 +1511,7 @@ private fun HomeCanvasColumn(
                         iconShape = iconShape,
                         prefs = prefs,
                         accent = accent,
-                        isHighlightMode = movingHomeItem != null || placingDrawerApp != null || mergingSourceItem != null,
+                        isHighlightMode = movingHomeItem != null || mergingSourceItem != null,
                         isEditMode = editHomeMode,
                         selectedMoveId = movingHomeItem?.id ?: mergingSourceItem?.id,
                         onLongPressEmpty = { r, c -> onLongPressEmpty(GridSlotTarget(pageIdx, r, c)) },
@@ -1640,7 +1565,7 @@ private fun HomeCanvasColumn(
                     iconShape = iconShape,
                     prefs = prefs,
                     accent = accent,
-                    isHighlightMode = canDockMovedItem || placingDrawerApp != null,
+                    isHighlightMode = canDockMovedItem,
                     selectedMoveId = movingHomeItem?.id,
                     modifier = Modifier.onGloballyPositioned { onDockBounds(it.boundsInRoot()) },
                     onTapEmptySlot = { c -> onTapEmptySlot(0, 0, c, true) },
@@ -2191,7 +2116,7 @@ private fun HomeGridItemTile(
                             ) {
                                 Text(
                                     text = if (badge > 9) "9+" else "$badge",
-                                    color = Color.Black,
+                                    color = if (accent.luminance() > 0.78f) Color.Black else Color.White,
                                     fontSize = 8.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -2258,11 +2183,13 @@ private fun BadgedHomeIcon(
     sizeDp: Int
 ) {
     val imageBitmap = remember(bitmap) { bitmap?.asImageBitmap() }
+    val badgeTextColor = if (accent.luminance() > 0.78f) Color.Black else Color.White
     Box {
         if (imageBitmap != null) {
             Image(
                 bitmap = imageBitmap,
                 contentDescription = label,
+                contentScale = ContentScale.Crop,
                 filterQuality = FilterQuality.High,
                 modifier = Modifier.size(sizeDp.dp).clip(iconShape)
             )
@@ -2290,7 +2217,7 @@ private fun BadgedHomeIcon(
             ) {
                 Text(
                     text = if (badgeCount > 9) "9+" else "$badgeCount",
-                    color = Color.Black,
+                    color = badgeTextColor,
                     fontSize = 8.sp,
                     fontWeight = FontWeight.Bold
                 )
@@ -2333,6 +2260,7 @@ private fun FolderIconPreview(
                                     Image(
                                         bitmap = childImg,
                                         contentDescription = child.label,
+                                        contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize().clip(CircleShape)
                                     )
                                 }
@@ -2392,6 +2320,7 @@ private fun ExpandedFolderTile(
                                 Image(
                                     bitmap = childImg,
                                     contentDescription = child.label,
+                                    contentScale = ContentScale.Crop,
                                     modifier = Modifier.size(28.dp).clip(iconShape)
                                 )
                             }

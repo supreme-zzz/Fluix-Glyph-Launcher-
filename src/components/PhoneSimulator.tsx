@@ -36,7 +36,6 @@ import {
   Sliders,
   Terminal as TerminalIcon,
   Trash2,
-  Unlock,
   Users,
   Wallet,
   X,
@@ -65,7 +64,7 @@ interface PhoneSimulatorProps {
 }
 
 type DeviceScreen = 'home' | 'settings_welcome' | 'settings_loading' | 'settings' | 'web_activity';
-type SettingsRoute = 'menu' | 'home_pins' | 'look' | 'others';
+type SettingsRoute = 'menu' | 'home_pins' | 'look' | 'others' | 'stealth';
 
 const HOME_COLS = 5;
 const HOME_ROWS = 6;
@@ -224,10 +223,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
   const [stealthNotifScript, setStealthNotifScript] = useState('');
   const [stealthPromptOpen, setStealthPromptOpen] = useState(false);
   const [stealthError, setStealthError] = useState('');
-  const [privateUnlocked, setPrivateUnlocked] = useState(false);
-  const [biometricOpen, setBiometricOpen] = useState(false);
-  const [pinInput, setPinInput] = useState('');
-  const [pinError, setPinError] = useState('');
+  const [stealthAddOpen, setStealthAddOpen] = useState(false);
   const [launchToast, setLaunchToast] = useState<string | null>(null);
   const [pendingPinRequest, setPendingPinRequest] = useState<PinnedShortcut | null>(null);
   const [pinReqCols, setPinReqCols] = useState(1);
@@ -252,6 +248,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
     () => hslToHex(prefs.accentHue, prefs.accentSaturation, 60),
     [prefs.accentHue, prefs.accentSaturation]
   );
+  const accentBtnText = prefs.accentSaturation <= 1 ? '#000000' : '#FFFFFF';
 
   const motionSpec = useMemo(() => {
     if (prefs.lightweightMode || prefs.animStyle === 'sharp') {
@@ -271,7 +268,6 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
 
   useEffect(() => {
     if (!drawerOpen) {
-      setPrivateUnlocked(false);
       setContextApp(null);
       setDrawerSearchOpen(false);
     }
@@ -312,12 +308,6 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
     if (!q) return nonPrivateApps;
     return nonPrivateApps.filter((a) => a.label.toLowerCase().includes(q));
   }, [nonPrivateApps, query]);
-
-  const filteredPrivateApps = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return privateApps;
-    return privateApps.filter((a) => a.label.toLowerCase().includes(q));
-  }, [privateApps, query]);
 
   const smartSuggestions = useMemo(() => {
     const bucketUsage = prefs.usageCounts[timeBucket] || {};
@@ -546,18 +536,6 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
         setDrawerSearchOpen(false);
         setQuery('');
       }
-    }
-  };
-
-  const handlePinSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (pinInput === '1234') {
-      setPrivateUnlocked(true);
-      setBiometricOpen(false);
-      setPinInput('');
-      setPinError('');
-    } else {
-      setPinError('Try PIN 1234 or tap Biometric');
     }
   };
 
@@ -1015,70 +993,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                     </div>
                   )}
 
-                  {/* Private Apps Row */}
-                  <div className="mb-3 px-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (privateUnlocked) {
-                          setPrivateUnlocked(false);
-                        } else {
-                          setBiometricOpen(true);
-                        }
-                      }}
-                      className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-white/[0.07] border border-white/10 hover:bg-white/[0.11] active:scale-[0.99] transition-all"
-                    >
-                      <span className="flex items-center gap-2 text-xs font-medium text-white">
-                        {privateUnlocked ? (
-                          <Unlock className="w-3.5 h-3.5" style={{ color: accentHex }} />
-                        ) : (
-                          <Lock className="w-3.5 h-3.5" style={{ color: accentHex }} />
-                        )}
-                        Private
-                      </span>
-                      <span className="text-[11px] text-neutral-400">
-                        {privateUnlocked
-                          ? `${filteredPrivateApps.length} unlocked · tap to lock`
-                          : 'Tap to unlock'}
-                      </span>
-                    </button>
-
-                    {privateUnlocked && (
-                      <div className="mt-2 grid grid-cols-5 gap-1">
-                        {filteredPrivateApps.length === 0 ? (
-                          <p className="col-span-5 text-[11px] text-neutral-500 px-2 py-2">
-                            No private apps match.
-                          </p>
-                        ) : (
-                          filteredPrivateApps.map((app) => (
-                            <button
-                              key={`priv-${app.packageName}`}
-                              type="button"
-                              onClick={() => launchApp(app)}
-                              onContextMenu={(e) => {
-                                e.preventDefault();
-                                setContextApp(app);
-                              }}
-                              className="flex flex-col items-center gap-1 py-1.5 rounded-xl hover:bg-white/10 active:scale-95 transition-all"
-                            >
-                              <AppIconTile
-                                packageName={app.packageName}
-                                monogram={app.monogram}
-                                accentHex={app.accentHex}
-                                shapeClass={shapeClass}
-                                sizeClass="w-10 h-10"
-                              />
-                              <span className="text-[10px] text-white/90 truncate max-w-[54px]">
-                                {app.label}
-                              </span>
-                            </button>
-                          ))
-                        )}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* All Non-Private Apps (Standard order or Categories — never forced A-Z) */}
+                  {/* All Public Apps (Standard order or Categories — completely hides Stealth apps) */}
                   {prefs.drawerGrouping === 'categories' && !query.trim() ? (
                     <div className="space-y-3">
                       {Array.from(new Set(filteredPublicApps.map((a) => a.category))).map((cat) => (
@@ -1098,7 +1013,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                                     e.preventDefault();
                                     setContextApp(app);
                                   }}
-                                  title="Right-click to Add to Home / Move to Private"
+                                  title="Right-click for app actions"
                                   className="flex flex-col items-center gap-1 py-1.5 rounded-xl hover:bg-white/10 active:scale-95 transition-all"
                                 >
                                   <AppIconTile
@@ -1128,7 +1043,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                             e.preventDefault();
                             setContextApp(app);
                           }}
-                          title="Right-click to Add to Home / Move to Private"
+                          title="Right-click for app actions"
                           className="flex flex-col items-center gap-1 py-1.5 rounded-xl hover:bg-white/10 active:scale-95 transition-all"
                         >
                           <AppIconTile
@@ -1160,7 +1075,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                   </div>
                 </div>
 
-                {/* Drawer App Long-Press Bottom Sheet (Add to Home / Private / PinActivity) */}
+                {/* Drawer App Long-Press Bottom Sheet (Clean: no com. package, no Share/Hide/Private/Force Stop) */}
                 {contextApp && (
                   <div
                     onClick={() => setContextApp(null)}
@@ -1180,14 +1095,13 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                           sizeClass="w-14 h-14"
                         />
                         <p className="text-sm font-bold text-white mt-2">{contextApp.label}</p>
-                        <p className="text-[10px] text-neutral-400">{contextApp.packageName}</p>
                       </div>
 
                       <button
                         type="button"
                         onClick={() => addAppToHomeTopLeft(contextApp)}
-                        className="w-full py-2.5 rounded-full text-xs font-bold text-black flex items-center justify-center gap-2"
-                        style={{ backgroundColor: accentHex }}
+                        className="w-full py-2.5 rounded-full text-xs font-bold flex items-center justify-center gap-2"
+                        style={{ backgroundColor: accentHex, color: accentBtnText }}
                       >
                         <PlusSquare className="w-3.5 h-3.5" />
                         {prefs.homeItems.some((i) => i.type === 'app' && i.packageName === contextApp.packageName)
@@ -1195,29 +1109,19 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                           : 'Add to Home screen'}
                       </button>
 
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          onClick={() => togglePrivatePackage(contextApp.packageName)}
-                          className="flex-1 py-2.5 rounded-full bg-[#272730] text-xs font-semibold text-white flex items-center justify-center gap-1.5"
-                        >
-                          <Lock className="w-3.5 h-3.5" />
-                          {prefs.privatePackages.includes(contextApp.packageName) ? 'Unhide' : 'Private'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const target = contextApp;
-                            setContextApp(null);
-                            setDrawerOpen(false);
-                            simulateExternalPinRequest(target);
-                          }}
-                          className="flex-1 py-2.5 rounded-full bg-[#272730] text-xs font-semibold text-white flex items-center justify-center gap-1.5"
-                        >
-                          <ExternalLink className="w-3.5 h-3.5" />
-                          Pin Sheet
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = contextApp;
+                          setContextApp(null);
+                          setDrawerOpen(false);
+                          simulateExternalPinRequest(target);
+                        }}
+                        className="w-full py-2.5 rounded-full bg-[#272730] text-xs font-semibold text-white flex items-center justify-center gap-1.5"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        Pin shortcut
+                      </button>
                     </div>
                   </div>
                 )}
@@ -1290,8 +1194,8 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                             setMovingHomeItem(contextHomeItem);
                             setContextHomeItem(null);
                           }}
-                          className="flex-1 py-2.5 rounded-full text-xs font-bold text-black flex items-center justify-center gap-1.5"
-                          style={{ backgroundColor: accentHex }}
+                          className="flex-1 py-2.5 rounded-full text-xs font-bold flex items-center justify-center gap-1.5"
+                          style={{ backgroundColor: accentHex, color: accentBtnText }}
                         >
                           <Move className="w-3.5 h-3.5" />
                           Move
@@ -1381,63 +1285,6 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                           Home Settings
                         </button>
                       </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* BiometricPrompt Simulation Modal */}
-                {biometricOpen && (
-                  <div className="absolute inset-0 z-40 bg-black/75 backdrop-blur-md flex items-end p-3">
-                    <div className="w-full rounded-3xl bg-neutral-900 border border-white/15 p-5 space-y-4">
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <h4 className="text-sm font-semibold text-white">Unlock Private Apps</h4>
-                          <p className="text-[11px] text-neutral-400">
-                            BiometricPrompt · Biometric or PIN 1234
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setBiometricOpen(false);
-                            setPinError('');
-                          }}
-                          className="text-neutral-400 hover:text-white"
-                        >
-                          <X className="w-4 h-4" />
-                        </button>
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPrivateUnlocked(true);
-                          setBiometricOpen(false);
-                          setPinError('');
-                        }}
-                        className="w-full py-3 rounded-2xl bg-white/10 hover:bg-white/15 flex items-center justify-center gap-2 text-xs font-medium text-white transition-colors"
-                      >
-                        <Fingerprint className="w-5 h-5" style={{ color: accentHex }} />
-                        Use Fingerprint / Face
-                      </button>
-
-                      <form onSubmit={handlePinSubmit} className="flex gap-2">
-                        <input
-                          type="password"
-                          value={pinInput}
-                          onChange={(e) => setPinInput(e.target.value)}
-                          placeholder="Device PIN (1234)"
-                          className="flex-1 px-3 py-2 rounded-xl bg-black border border-white/15 text-xs text-white focus:outline-none"
-                        />
-                        <button
-                          type="submit"
-                          className="px-3.5 py-2 rounded-xl text-xs font-semibold text-black"
-                          style={{ backgroundColor: accentHex }}
-                        >
-                          Unlock
-                        </button>
-                      </form>
-                      {pinError && <p className="text-[11px] text-amber-400">{pinError}</p>}
                     </div>
                   </div>
                 )}
@@ -1533,8 +1380,8 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                         <button
                           type="button"
                           onClick={acceptPinRequest}
-                          className="flex-[1.5] py-3 rounded-full text-xs font-bold text-black"
-                          style={{ backgroundColor: accentHex }}
+                          className="flex-[1.5] py-3 rounded-full text-xs font-bold"
+                          style={{ backgroundColor: accentHex, color: accentBtnText }}
                         >
                           Add to Home screen
                         </button>
@@ -1617,7 +1464,13 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                   <div className="relative z-10 flex items-center justify-between px-4 py-3 border-b border-white/10 shrink-0 bg-black/40 backdrop-blur-md">
                     <button
                       type="button"
-                      onClick={() => setSettingsRoute('menu')}
+                      onClick={() => {
+                        if (settingsRoute === 'stealth') {
+                          setSettingsVaultUnlocked(false);
+                          setStealthAddOpen(false);
+                        }
+                        setSettingsRoute('menu');
+                      }}
                       className="flex items-center gap-2 text-xs font-semibold text-white hover:opacity-80"
                     >
                       <ArrowLeft className="w-4 h-4" />
@@ -1626,6 +1479,8 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                           ? 'Home & Pins'
                           : settingsRoute === 'look'
                           ? 'Settings'
+                          : settingsRoute === 'stealth'
+                          ? 'Stealth'
                           : 'Others'}
                       </span>
                     </button>
@@ -1740,7 +1595,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                             </div>
                             <p className="text-[13px] font-semibold text-white">Others</p>
                             <p className="text-[10.5px] text-neutral-400 truncate mt-0.5">
-                              Vault &amp; updates
+                              Backup &amp; updates
                             </p>
                           </button>
                         </div>
@@ -1924,7 +1779,12 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                                 }`}
                                 style={{ backgroundColor: sw.color }}
                               >
-                                {selected && <Check className="w-3.5 h-3.5 text-black" />}
+                                {selected && (
+                                  <Check
+                                    className="w-3.5 h-3.5"
+                                    style={{ color: sw.sat === 0 ? '#000' : '#fff' }}
+                                  />
+                                )}
                               </span>
                               <span className="text-[9px] text-neutral-400">{sw.name}</span>
                             </button>
@@ -1943,7 +1803,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                               className="flex-1 py-1.5 rounded-lg text-[11px] font-medium transition-all active:scale-95"
                               style={{
                                 backgroundColor: active ? accentHex : '#1E1E24',
-                                color: active ? '#000' : '#E4E4E7',
+                                color: active ? accentBtnText : '#E4E4E7',
                               }}
                             >
                               {st.charAt(0).toUpperCase() + st.slice(1)}
@@ -2079,7 +1939,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                               className="flex-1 py-1.5 rounded-lg text-[11px] font-medium transition-all active:scale-95"
                               style={{
                                 backgroundColor: active ? accentHex : '#1E1E24',
-                                color: active ? '#000' : '#E4E4E7',
+                                color: active ? accentBtnText : '#E4E4E7',
                               }}
                             >
                               {sh.charAt(0).toUpperCase() + sh.slice(1)}
@@ -2090,139 +1950,162 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                     </div>
                   )}
 
-                  {settingsRoute === 'others' && (
-                    <>
-                      <div className="rounded-[20px] bg-[#141418] border border-white/10 p-4 space-y-3">
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-2">
-                            <Lock className="w-4 h-4" style={{ color: accentHex }} />
-                            <p className="text-xs font-semibold text-white">
-                              Private Vault ({prefs.privatePackages.length} hidden)
-                            </p>
-                          </div>
-                          {settingsVaultUnlocked && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSettingsVaultUnlocked(false);
-                                setSettingsPassInput('');
-                              }}
-                              className="px-2.5 py-1 rounded-full bg-white/10 text-[10px] text-white"
-                            >
-                              Lock
-                            </button>
-                          )}
+                  {settingsRoute === 'stealth' && (
+                    <div className="rounded-[20px] bg-[#141418] border border-white/10 p-4 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <Lock className="w-4 h-4" style={{ color: accentHex }} />
+                          <p className="text-xs font-semibold text-white">Stealth</p>
                         </div>
-                        {!settingsVaultUnlocked ? (
-                          <div className="rounded-2xl bg-[#101016] border border-white/10 px-4 py-4 space-y-4">
-                            <p className="text-base font-bold text-white text-center tracking-tight">
-                              Stealth
-                            </p>
-                            <div className="flex items-center gap-4">
-                              <div className="flex-[1.45] flex flex-col items-center">
-                                <span className="text-[11px] font-medium text-neutral-400 mb-2">
-                                  Script
-                                </span>
-                                <input
-                                  type="password"
-                                  value={settingsPassInput}
-                                  onChange={(e) => {
-                                    const val = e.target.value;
-                                    setSettingsPassInput(val);
-                                    setStealthError('');
-                                    if (val === '1234') {
-                                      setSettingsVaultUnlocked(true);
-                                      setSettingsPassInput('');
-                                    }
-                                  }}
-                                  onKeyDown={(e) => {
-                                    if (e.key === 'Enter') {
-                                      if (settingsPassInput === '1234' || settingsPassInput.length >= 4) {
-                                        setSettingsVaultUnlocked(true);
-                                        setSettingsPassInput('');
-                                      } else {
-                                        setStealthError('Incorrect script (try 1234)');
-                                      }
-                                    }
-                                  }}
-                                  placeholder="1234"
-                                  className="w-full bg-transparent text-center text-sm text-white placeholder:text-neutral-600 border-b border-white/45 focus:border-white focus:outline-none pb-1"
-                                />
-                              </div>
-                              <div className="flex-[0.75] flex flex-col items-center">
-                                <span className="text-[11px] font-medium text-neutral-400 mb-1.5">
-                                  Print
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => {
+                        {settingsVaultUnlocked && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSettingsVaultUnlocked(false);
+                              setSettingsPassInput('');
+                              setStealthAddOpen(false);
+                            }}
+                            className="px-2.5 py-1 rounded-full bg-white/10 text-[10px] text-white"
+                          >
+                            Lock
+                          </button>
+                        )}
+                      </div>
+                      {!settingsVaultUnlocked ? (
+                        <div className="rounded-2xl bg-[#101016] border border-white/10 px-4 py-4 space-y-4">
+                          <p className="text-base font-bold text-white text-center tracking-tight">
+                            Stealth
+                          </p>
+                          <div className="flex items-center gap-4">
+                            <div className="flex-[1.45] flex flex-col items-center">
+                              <span className="text-[11px] font-medium text-neutral-400 mb-2">
+                                Script
+                              </span>
+                              <input
+                                type="password"
+                                value={settingsPassInput}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setSettingsPassInput(val);
+                                  setStealthError('');
+                                  if (val === '1234') {
                                     setSettingsVaultUnlocked(true);
                                     setSettingsPassInput('');
-                                    setStealthError('');
-                                  }}
-                                  className="w-10 h-10 rounded-full border-2 border-white flex items-center justify-center hover:bg-white/10 active:scale-95 transition-all"
-                                  aria-label="Print fingerprint unlock"
+                                  }
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    if (settingsPassInput === '1234' || settingsPassInput.length >= 4) {
+                                      setSettingsVaultUnlocked(true);
+                                      setSettingsPassInput('');
+                                    } else {
+                                      setStealthError('Incorrect script (try 1234)');
+                                    }
+                                  }
+                                }}
+                                placeholder="1234"
+                                className="w-full bg-transparent text-center text-sm text-white placeholder:text-neutral-600 border-b border-white/45 focus:border-white focus:outline-none pb-1"
+                              />
+                            </div>
+                            <div className="flex-[0.75] flex flex-col items-center">
+                              <span className="text-[11px] font-medium text-neutral-400 mb-1.5">
+                                Print
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSettingsVaultUnlocked(true);
+                                  setSettingsPassInput('');
+                                  setStealthError('');
+                                }}
+                                className="w-10 h-10 rounded-full border-2 border-white flex items-center justify-center hover:bg-white/10 active:scale-95 transition-all"
+                                aria-label="Print fingerprint unlock"
+                              >
+                                <Fingerprint className="w-4 h-4 text-white/75" />
+                              </button>
+                            </div>
+                          </div>
+                          {stealthError && (
+                            <p className="text-[11px] text-rose-400 text-center">{stealthError}</p>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="space-y-2.5">
+                          {privateApps.length === 0 ? (
+                            <p className="text-[11px] text-neutral-400">
+                              No apps in Stealth yet. Tap below to add apps.
+                            </p>
+                          ) : (
+                            privateApps.map((app) => (
+                              <div
+                                key={app.packageName}
+                                className="flex items-center justify-between px-3 py-2 rounded-xl bg-white/[0.05]"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => launchApp(app)}
+                                  className="flex items-center gap-2.5 text-left flex-1 min-w-0"
                                 >
-                                  <Fingerprint className="w-4 h-4 text-white/75" />
+                                  <AppIconTile
+                                    packageName={app.packageName}
+                                    monogram={app.monogram}
+                                    accentHex={app.accentHex}
+                                    shapeClass={shapeClass}
+                                    sizeClass="w-7 h-7"
+                                  />
+                                  <span className="text-xs text-white truncate">{app.label}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => togglePrivatePackage(app.packageName)}
+                                  className="p-1 text-neutral-400 hover:text-white"
+                                  title="Restore to Drawer"
+                                >
+                                  <X className="w-3.5 h-3.5" />
                                 </button>
                               </div>
-                            </div>
-                            {stealthError && (
-                              <p className="text-[11px] text-rose-400 text-center">{stealthError}</p>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setStealthNotifOpen(true);
-                                setStealthNotifScript('');
-                              }}
-                              className="w-full py-2 rounded-full bg-white/10 text-[11px] font-medium text-white flex items-center justify-center gap-1.5 hover:bg-white/15"
-                            >
-                              <Bell className="w-3.5 h-3.5" style={{ color: accentHex }} />
-                              Decipher
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="space-y-2">
-                            {privateApps.length === 0 ? (
-                              <p className="text-[11px] text-neutral-400">
-                                No private apps. Right-click any drawer app to hide it here.
-                              </p>
-                            ) : (
-                              privateApps.map((app) => (
-                                <div
-                                  key={app.packageName}
-                                  className="flex items-center justify-between px-3 py-2 rounded-xl bg-white/[0.05]"
-                                >
+                            ))
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => setStealthAddOpen((v) => !v)}
+                            className="w-full py-2 rounded-full border border-white/15 text-[11px] text-white hover:bg-white/10"
+                          >
+                            {stealthAddOpen ? 'Done picking apps' : 'Add app to Stealth'}
+                          </button>
+
+                          {stealthAddOpen && (
+                            <div className="space-y-1.5 max-h-44 overflow-y-auto no-scrollbar">
+                              {nonPrivateApps
+                                .filter((a) => a.packageName !== 'com.fluix.launcher')
+                                .map((app) => (
                                   <button
+                                    key={app.packageName}
                                     type="button"
-                                    onClick={() => launchApp(app)}
-                                    className="flex items-center gap-2.5 text-left flex-1 min-w-0"
+                                    onClick={() => togglePrivatePackage(app.packageName)}
+                                    className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.09] text-left"
                                   >
                                     <AppIconTile
                                       packageName={app.packageName}
                                       monogram={app.monogram}
                                       accentHex={app.accentHex}
                                       shapeClass={shapeClass}
-                                      sizeClass="w-7 h-7"
+                                      sizeClass="w-6 h-6"
                                     />
-                                    <span className="text-xs text-white truncate">{app.label}</span>
+                                    <span className="text-[11px] text-white flex-1 truncate">{app.label}</span>
+                                    <Lock className="w-3 h-3" style={{ color: accentHex }} />
                                   </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => togglePrivatePackage(app.packageName)}
-                                    className="p-1 text-neutral-400 hover:text-white"
-                                    title="Unhide"
-                                  >
-                                    <X className="w-3.5 h-3.5" />
-                                  </button>
-                                </div>
-                              ))
-                            )}
-                          </div>
-                        )}
-                      </div>
+                                ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
 
+                  {settingsRoute === 'others' && (
+                    <>
                       <div className="rounded-[20px] bg-[#141418] border border-white/10 p-3.5 space-y-2">
                         <p className="text-xs font-semibold text-white">Backup &amp; Restore</p>
                         <div className="flex gap-2">
@@ -2266,8 +2149,8 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                                   setLaunchToast('Invalid JSON');
                                 }
                               }}
-                              className="w-full py-1.5 rounded-full text-[11px] font-semibold text-black"
-                              style={{ backgroundColor: accentHex }}
+                              className="w-full py-1.5 rounded-full text-[11px] font-semibold"
+                              style={{ backgroundColor: accentHex, color: accentBtnText }}
                             >
                               Apply Backup
                             </button>
@@ -2290,11 +2173,11 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                           Build #43 · latest · updates in-app
                         </p>
                         {updateStatus === 'checking' && (
-                          <p className="text-[11px] text-neutral-300">Checking GitHub releases &amp; OTA...</p>
+                          <p className="text-[11px] text-neutral-300">Checking GitHub releases...</p>
                         )}
                         {updateStatus === 'uptodate' && (
                           <p className="text-[11px]" style={{ color: accentHex }}>
-                            Up to date · OTA bundle synced
+                            Up to date · Latest build installed
                           </p>
                         )}
                         {updateStatus === 'available' && (
@@ -2317,7 +2200,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                         )}
                         {updateStatus === 'ready' && (
                           <p className="text-[11px]" style={{ color: accentHex }}>
-                            Update ready! Tap Install to apply inside Fluix.
+                            Update downloaded! Tap Install to apply inside Fluix.
                           </p>
                         )}
                         <div className="flex gap-2">
@@ -2358,8 +2241,8 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                                 }
                               }, 220);
                             }}
-                            className="w-full py-2 rounded-full text-[11px] font-semibold text-black flex items-center justify-center gap-1.5"
-                            style={{ backgroundColor: accentHex }}
+                            className="w-full py-2 rounded-full text-[11px] font-semibold flex items-center justify-center gap-1.5"
+                            style={{ backgroundColor: accentHex, color: accentBtnText }}
                           >
                             <Download className="w-3.5 h-3.5" />
                             Update inside Fluix
@@ -2370,10 +2253,10 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                             type="button"
                             onClick={() => {
                               setUpdateStatus('uptodate');
-                              setLaunchToast('Launched Android in-app installer');
+                              setLaunchToast('Installed via PackageInstaller session');
                             }}
-                            className="w-full py-2 rounded-full text-[11px] font-semibold text-black flex items-center justify-center gap-1.5"
-                            style={{ backgroundColor: accentHex }}
+                            className="w-full py-2 rounded-full text-[11px] font-semibold flex items-center justify-center gap-1.5"
+                            style={{ backgroundColor: accentHex, color: accentBtnText }}
                           >
                             Install update now
                           </button>
@@ -2467,9 +2350,9 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                         setStealthNotifOpen(false);
                         setStealthNotifScript('');
                         setSettingsVaultUnlocked(true);
-                        setSettingsRoute('others');
+                        setSettingsRoute('stealth');
                         setScreen('settings');
-                        setLaunchToast('Stealth verified · vault unlocked');
+                        setLaunchToast('Stealth verified');
                       }
                     }}
                     placeholder="Script (1234)..."
@@ -2481,9 +2364,9 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                       setStealthNotifOpen(false);
                       setStealthNotifScript('');
                       setSettingsVaultUnlocked(true);
-                      setSettingsRoute('others');
+                      setSettingsRoute('stealth');
                       setScreen('settings');
-                      setLaunchToast('Print verified · vault unlocked');
+                      setLaunchToast('Print verified');
                     }}
                     className="px-2.5 py-1.5 rounded-lg bg-white/10 text-[11px] font-medium text-white hover:bg-white/20"
                   >
@@ -2519,7 +2402,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                             setStealthPromptOpen(false);
                             setSettingsPassInput('');
                             setSettingsVaultUnlocked(true);
-                            setSettingsRoute('others');
+                            setSettingsRoute('stealth');
                             setScreen('settings');
                           }
                         }}
@@ -2529,7 +2412,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                               setStealthPromptOpen(false);
                               setSettingsPassInput('');
                               setSettingsVaultUnlocked(true);
-                              setSettingsRoute('others');
+                              setSettingsRoute('stealth');
                               setScreen('settings');
                             } else {
                               setStealthError('Incorrect script (try 1234)');
@@ -2548,7 +2431,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                           setStealthPromptOpen(false);
                           setSettingsPassInput('');
                           setSettingsVaultUnlocked(true);
-                          setSettingsRoute('others');
+                          setSettingsRoute('stealth');
                           setScreen('settings');
                         }}
                         className="w-11 h-11 rounded-full border-2 border-white flex items-center justify-center hover:bg-white/10 active:scale-95 transition-all"
@@ -2773,9 +2656,9 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
               </span>
             </div>
             <div className="p-3 rounded-xl bg-neutral-50 border border-neutral-200/80">
-              <span className="text-neutral-500 block">Private Apps</span>
+              <span className="text-neutral-500 block">Home Pages</span>
               <span className="font-medium text-neutral-900 tabular-nums mt-0.5 block">
-                {prefs.privatePackages.length} hidden
+                {prefs.homePageCount} {prefs.homePageCount === 1 ? 'page' : 'pages'}
               </span>
             </div>
             <div className="p-3 rounded-xl bg-neutral-50 border border-neutral-200/80">
@@ -2797,7 +2680,6 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                 drawerAlpha: prefs.drawerAlpha,
                 drawerBlur: prefs.drawerBlur,
                 iconShape: prefs.iconShape,
-                privatePackages: prefs.privatePackages,
                 homeItems: prefs.homeItems.map((i) => ({
                   id: i.id,
                   type: i.type,

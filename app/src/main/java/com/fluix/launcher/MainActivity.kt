@@ -109,7 +109,7 @@ private enum class SettingsRoute(val title: String, val subtitle: String) {
     MENU("Fluix", "Custom home & widgets"),
     HOME_PINS("Home & Pins", "Shortcut pinning, grid & dock"),
     LOOK_MOTION("Settings", "Motion, accent & look"),
-    OTHERS("Others", "Private vault, backup & updates"),
+    OTHERS("Others", "Backup & updates"),
     PRIVATE("Stealth", "Script · Print")
 }
 
@@ -176,6 +176,10 @@ class MainActivity : FragmentActivity() {
                             decipherAutoPrint = decipherAutoPrint,
                             onRequestBiometric = { onSuccess, onFailureMsg ->
                                 promptPrivateBiometric(onSuccess, onFailureMsg)
+                            },
+                            onExitPrivateVault = {
+                                decipherForceUnlock = false
+                                decipherAutoPrint = false
                             },
                             onPrefsChanged = { refreshTick++ },
                             onReplayWelcome = { stage = "welcome" }
@@ -565,6 +569,7 @@ private fun SettingsHost(
     decipherForceUnlock: Boolean,
     decipherAutoPrint: Boolean,
     onRequestBiometric: (onSuccess: () -> Unit, onFailureMsg: (String) -> Unit) -> Unit,
+    onExitPrivateVault: () -> Unit,
     onPrefsChanged: () -> Unit,
     onReplayWelcome: () -> Unit
 ) {
@@ -582,6 +587,7 @@ private fun SettingsHost(
     }
 
     BackHandler(enabled = route != SettingsRoute.MENU) {
+        if (route == SettingsRoute.PRIVATE) onExitPrivateVault()
         route = SettingsRoute.MENU
     }
 
@@ -627,7 +633,10 @@ private fun SettingsHost(
                             .clip(CircleShape)
                             .background(Color(0xFF16161C))
                             .border(1.dp, Color.White.copy(alpha = 0.1f), CircleShape)
-                            .clickable { route = SettingsRoute.MENU },
+                            .clickable {
+                                if (route == SettingsRoute.PRIVATE) onExitPrivateVault()
+                                route = SettingsRoute.MENU
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -723,7 +732,7 @@ private fun SettingsHost(
                                     prefs = prefs,
                                     icon = Icons.Outlined.GridView,
                                     title = "Others",
-                                    subtitle = "Vault & updates",
+                                    subtitle = "Backup & updates",
                                     modifier = Modifier.weight(1f),
                                     onClick = { route = SettingsRoute.OTHERS }
                                 )
@@ -783,15 +792,6 @@ private fun SettingsHost(
                             }
 
                             SettingsRoute.OTHERS -> {
-                                PrivateAppsSection(
-                                    prefs = prefs,
-                                    accent = accent,
-                                    decipherTriggerTick = decipherRequestTick,
-                                    decipherForceUnlock = decipherForceUnlock,
-                                    decipherAutoPrint = decipherAutoPrint,
-                                    onRequestBiometric = onRequestBiometric,
-                                    onPrivateChanged = onPrefsChanged
-                                )
                                 BackupSection(prefs = prefs, onRestored = onPrefsChanged)
                                 UpdateSection(prefs = prefs, accent = accent)
                                 SectionCard("First Launch") {
