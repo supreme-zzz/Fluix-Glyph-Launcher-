@@ -5,9 +5,12 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -50,10 +53,17 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -64,6 +74,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 
 sealed class UpdateState {
@@ -71,9 +82,10 @@ sealed class UpdateState {
     data object Checking : UpdateState()
     data object UpToDate : UpdateState()
     data class Available(val remoteSha: String, val build: String, val apkUrl: String) : UpdateState()
-    data class Downloading(val progress: Float) : UpdateState()
-    data class NeedsInstallPermission(val apkFile: File) : UpdateState()
-    data class ReadyToInstall(val apkFile: File) : UpdateState()
+    data class Downloading(val progress: Float, val apkUrl: String) : UpdateState()
+    data class NeedsInstallPermission(val apkFile: File, val apkUrl: String) : UpdateState()
+    data class ReadyToInstall(val apkFile: File, val apkUrl: String) : UpdateState()
+    data class SignatureConflict(val apkFile: File, val apkUrl: String, val detail: String) : UpdateState()
     data class Error(val message: String, val apkUrl: String? = null) : UpdateState()
 }
 
@@ -89,21 +101,27 @@ class UpdateInstallReceiver : BroadcastReceiver() {
                     intent.getParcelableExtra(Intent.EXTRA_INTENT)
                 }
                 if (confirmIntent != null) {
-                    confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    runCatching { context.startActivity(confirmIntent) }
-                        .onFailure { Updater.reportInstallStatus("Tap Install update now to confirm installation.") }
+                    // Dispatch to the foreground Activity instead of starting from a BroadcastReceiver
+                    // so Android 13-15 BAL restrictions never auto-cancel the confirmation prompt.
+                    if (!Updater.emitConfirmIntent(confirmIntent)) {
+                        confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        runCatching { context.startActivity(confirmIntent) }
+                            .onFailure { Updater.reportInstallStatus("Tap Install update now to confirm installation.") }
+                    }
                 }
             }
             PackageInstaller.STATUS_SUCCESS -> {
-                File(context.filesDir, "updates/Fluix-update.apk").delete()
+                Updater.clearCachedApk(context)
                 Updater.reportInstallStatus("Fluix updated successfully.")
             }
             PackageInstaller.STATUS_FAILURE_ABORTED -> {
-                Updater.reportInstallStatus("Installation cancelled.")
+                Updater.reportInstallStatus(
+                    "System installer cancelled. Tap Install update now (uses standard installer) or Open APK link in browser."
+                )
             }
             PackageInstaller.STATUS_FAILURE_CONFLICT -> {
                 Updater.reportInstallStatus(
-                    "Signature mismatch with installed Fluix. Uninstall current Fluix or tap Open APK in browser."
+                    "Signature mismatch with installed Fluix. Uninstall current Fluix once or install via browser."
                 )
             }
             PackageInstaller.STATUS_FAILURE_STORAGE -> {
@@ -112,7 +130,7 @@ class UpdateInstallReceiver : BroadcastReceiver() {
             else -> {
                 val msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
                     ?.takeIf { it.isNotBlank() }
-                    ?: "Install failed (code $status). Try tapping Install update now again."
+                    ?: "Install failed (code $status). Try Open APK link in browser."
                 Updater.reportInstallStatus(msg)
             }
         }
@@ -121,198 +139,255 @@ class UpdateInstallReceiver : BroadcastReceiver() {
 
 object Updater {
 
+    private val updaterScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var activeDownloadJob: Job? = null
+
+    private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
+    val state: StateFlow<UpdateState> = _state.asStateFlow()
+
     private val _installFeedback = MutableStateFlow<String?>(null)
-    val installFeedback: StateFlow<String?> = _installFeedback
+    val installFeedback: StateFlow<String?> = _installFeedback.asStateFlow()
+
+    private val _pendingConfirmIntent = MutableSharedFlow<Intent>(extraBufferCapacity = 4)
+    val pendingConfirmIntent: SharedFlow<Intent> = _pendingConfirmIntent.asSharedFlow()
+
+    fun emitConfirmIntent(intent: Intent): Boolean {
+        if (_pendingConfirmIntent.subscriptionCount.value <= 0) return false
+        return _pendingConfirmIntent.tryEmit(intent)
+    }
 
     fun reportInstallStatus(message: String?) {
         _installFeedback.value = message
     }
 
-    suspend fun check(context: Context, prefs: Prefs): UpdateState = withContext(Dispatchers.IO) {
+    fun clearCachedApk(context: Context) {
         runCatching {
-            val repo = BuildConfig.REPO
-            val ts = System.currentTimeMillis()
-            val versionUrl = "https://github.com/$repo/releases/download/latest/version.json?ts=$ts"
-            val jsonText = fetchText(versionUrl)
-            val obj = JSONObject(jsonText)
-            val remoteSha = obj.optString("sha", "")
-            val remoteBuild = obj.optString("build", "?")
-            val apkUrl = obj.optString("apkUrl", "").ifBlank {
-                "https://github.com/$repo/releases/download/latest/Fluix.apk"
-            }
-
-            if (remoteSha.isBlank()) {
-                return@runCatching UpdateState.Error("Invalid version manifest")
-            }
-
-            if (remoteSha != prefs.otaSha) {
-                val bundleUrl = "https://github.com/$repo/releases/download/latest/fluix-web-bundle.zip?ts=$ts"
-                runCatching {
-                    downloadAndUnpackOta(context, bundleUrl)
-                    prefs.otaSha = remoteSha
-                }
-            }
-
-            if (remoteSha == BuildConfig.COMMIT_SHA) {
-                val stale = File(context.filesDir, "updates/Fluix-update.apk")
-                if (stale.exists()) stale.delete()
-                UpdateState.UpToDate
-            } else {
-                UpdateState.Available(remoteSha, remoteBuild, apkUrl)
-            }
-        }.getOrElse { err ->
-            UpdateState.Error(err.message ?: "Update check failed")
+            File(context.filesDir, "updates/Fluix-update.apk").delete()
+            File(context.filesDir, "updates/Fluix-update.tmp").delete()
+            File(context.filesDir, "updates/Fluix-update.meta").delete()
         }
     }
 
-    suspend fun downloadApkInApp(
-        context: Context,
-        apkUrl: String,
-        onProgress: (Float) -> Unit
-    ): Result<File> = withContext(Dispatchers.IO) {
-        runCatching {
-            _installFeedback.value = null
-            val dir = File(context.filesDir, "updates")
-            if (!dir.exists()) dir.mkdirs()
-            val tmpFile = File(dir, "Fluix-update.tmp")
-            val outFile = File(dir, "Fluix-update.apk")
-            if (tmpFile.exists()) tmpFile.delete()
+    fun refreshStateFromCache(context: Context) {
+        val current = _state.value
+        if (current is UpdateState.NeedsInstallPermission && canInstallInApp(context)) {
+            _state.value = UpdateState.ReadyToInstall(current.apkFile, current.apkUrl)
+        }
+    }
 
-            val separator = if ('?' in apkUrl) "&" else "?"
-            val conn = openConnectionFollowingRedirects(
-                urlString = "${apkUrl}${separator}ts=${System.currentTimeMillis()}",
-                connectTimeoutMs = 15_000,
-                readTimeoutMs = 30_000
-            )
-            try {
-                val total = conn.contentLengthLong
-                var downloaded = 0L
-                val buf = ByteArray(16 * 1024)
-                var lastEmitMs = 0L
+    suspend fun check(context: Context, prefs: Prefs, silentOnError: Boolean = false) {
+        if (_state.value is UpdateState.Downloading) return
+        _state.value = UpdateState.Checking
+        val result = withContext(Dispatchers.IO) {
+            runCatching {
+                val repo = BuildConfig.REPO
+                val ts = System.currentTimeMillis()
+                val versionUrl = "https://github.com/$repo/releases/download/latest/version.json?ts=$ts"
+                val jsonText = fetchText(versionUrl)
+                val obj = JSONObject(jsonText)
+                val remoteSha = obj.optString("sha", "")
+                val remoteBuild = obj.optString("build", "?")
+                val apkUrl = obj.optString("apkUrl", "").ifBlank {
+                    "https://github.com/$repo/releases/download/latest/Fluix.apk"
+                }
 
-                BufferedInputStream(conn.inputStream).use { input ->
-                    FileOutputStream(tmpFile).use { output ->
-                        while (true) {
-                            val read = input.read(buf)
-                            if (read <= 0) break
-                            output.write(buf, 0, read)
-                            downloaded += read
-                            val now = System.currentTimeMillis()
-                            if (now - lastEmitMs >= 75L) {
-                                lastEmitMs = now
-                                val p = if (total > 0L) {
-                                    (downloaded.toFloat() / total.toFloat()).coerceIn(0.02f, 0.99f)
-                                } else {
-                                    0.5f
-                                }
-                                withContext(Dispatchers.Main) { onProgress(p) }
-                            }
-                        }
-                        output.flush()
+                if (remoteSha.isBlank()) {
+                    return@runCatching UpdateState.Error("Invalid version manifest")
+                }
+
+                if (remoteSha != prefs.otaSha) {
+                    val bundleUrl = "https://github.com/$repo/releases/download/latest/fluix-web-bundle.zip?ts=$ts"
+                    runCatching {
+                        downloadAndUnpackOta(context, bundleUrl)
+                        prefs.otaSha = remoteSha
                     }
                 }
-            } finally {
-                conn.disconnect()
+
+                if (remoteSha == BuildConfig.COMMIT_SHA) {
+                    clearCachedApk(context)
+                    return@runCatching UpdateState.UpToDate
+                }
+
+                // If we already downloaded a complete APK for this exact remote SHA (e.g., before permission grant),
+                // reuse it immediately instead of cancelling or re-downloading.
+                val cachedApk = File(context.filesDir, "updates/Fluix-update.apk")
+                val cachedMeta = File(context.filesDir, "updates/Fluix-update.meta")
+                val cachedSha = runCatching { if (cachedMeta.exists()) cachedMeta.readText().trim() else "" }.getOrDefault("")
+                if (cachedSha == remoteSha && isValidApkFile(cachedApk)) {
+                    val sigIssue = checkSignatureConflict(context, cachedApk)
+                    if (sigIssue != null) {
+                        return@runCatching UpdateState.SignatureConflict(cachedApk, apkUrl, sigIssue)
+                    }
+                    return@runCatching if (canInstallInApp(context)) {
+                        UpdateState.ReadyToInstall(cachedApk, apkUrl)
+                    } else {
+                        UpdateState.NeedsInstallPermission(cachedApk, apkUrl)
+                    }
+                }
+
+                UpdateState.Available(remoteSha, remoteBuild, apkUrl)
+            }.getOrElse { err ->
+                UpdateState.Error(err.message ?: "Update check failed")
+            }
+        }
+        _state.value = if (result is UpdateState.Error && silentOnError) UpdateState.Idle else result
+    }
+
+    fun startDownload(context: Context, available: UpdateState.Available, onReadyToInstall: (File) -> Unit) {
+        if (activeDownloadJob?.isActive == true) return
+        val appContext = context.applicationContext
+        _installFeedback.value = null
+        _state.value = UpdateState.Downloading(0.03f, available.apkUrl)
+
+        activeDownloadJob = updaterScope.launch {
+            val res = runCatching {
+                val dir = File(appContext.filesDir, "updates")
+                if (!dir.exists()) dir.mkdirs()
+                val tmpFile = File(dir, "Fluix-update.tmp")
+                val outFile = File(dir, "Fluix-update.apk")
+                val metaFile = File(dir, "Fluix-update.meta")
+                if (tmpFile.exists()) tmpFile.delete()
+
+                val separator = if ('?' in available.apkUrl) "&" else "?"
+                val conn = openConnectionFollowingRedirects(
+                    urlString = "${available.apkUrl}${separator}ts=${System.currentTimeMillis()}",
+                    connectTimeoutMs = 15_000,
+                    readTimeoutMs = 45_000
+                )
+                try {
+                    val total = conn.contentLengthLong
+                    var downloaded = 0L
+                    val buf = ByteArray(16 * 1024)
+                    var lastEmitMs = 0L
+
+                    BufferedInputStream(conn.inputStream).use { input ->
+                        FileOutputStream(tmpFile).use { output ->
+                            while (true) {
+                                val read = input.read(buf)
+                                if (read <= 0) break
+                                output.write(buf, 0, read)
+                                downloaded += read
+                                val now = System.currentTimeMillis()
+                                if (now - lastEmitMs >= 80L) {
+                                    lastEmitMs = now
+                                    val p = if (total > 0L) {
+                                        (downloaded.toFloat() / total.toFloat()).coerceIn(0.03f, 0.99f)
+                                    } else {
+                                        0.5f
+                                    }
+                                    _state.value = UpdateState.Downloading(p, available.apkUrl)
+                                }
+                            }
+                            output.flush()
+                        }
+                    }
+
+                    if (total > 0L && downloaded != total) {
+                        tmpFile.delete()
+                        throw IOException("Incomplete download ($downloaded / $total bytes). Tap Check for updates and retry.")
+                    }
+                } finally {
+                    conn.disconnect()
+                }
+
+                if (!isValidApkFile(tmpFile)) {
+                    tmpFile.delete()
+                    throw IOException("Downloaded file is corrupt or not a valid APK.")
+                }
+
+                if (outFile.exists()) outFile.delete()
+                if (!tmpFile.renameTo(outFile)) {
+                    tmpFile.copyTo(outFile, overwrite = true)
+                    tmpFile.delete()
+                }
+                runCatching { metaFile.writeText(available.remoteSha) }
+                outFile
             }
 
-            if (!isValidApkFile(tmpFile)) {
-                tmpFile.delete()
-                throw IOException("Downloaded file is not a valid APK package")
+            withContext(Dispatchers.Main) {
+                res.onSuccess { file ->
+                    val sigIssue = checkSignatureConflict(appContext, file)
+                    if (sigIssue != null) {
+                        _state.value = UpdateState.SignatureConflict(file, available.apkUrl, sigIssue)
+                        return@onSuccess
+                    }
+                    if (canInstallInApp(appContext)) {
+                        _state.value = UpdateState.ReadyToInstall(file, available.apkUrl)
+                        onReadyToInstall(file)
+                    } else {
+                        _state.value = UpdateState.NeedsInstallPermission(file, available.apkUrl)
+                    }
+                }.onFailure { err ->
+                    _state.value = UpdateState.Error(
+                        err.message ?: "In-app download failed",
+                        available.apkUrl
+                    )
+                }
             }
-
-            withContext(Dispatchers.Main) { onProgress(1f) }
-            if (outFile.exists()) outFile.delete()
-            if (!tmpFile.renameTo(outFile)) {
-                tmpFile.copyTo(outFile, overwrite = true)
-                tmpFile.delete()
-            }
-            outFile
         }
     }
 
-    fun launchInAppInstaller(context: Context, apkFile: File): Boolean {
-        _installFeedback.value = null
+    fun buildStandardInstallIntent(context: Context, apkFile: File): Intent? {
         if (!apkFile.exists() || !isValidApkFile(apkFile)) {
             _installFeedback.value = "Downloaded APK is missing or incomplete. Please check updates again."
-            return false
+            return null
         }
-
-        // Primary: Android PackageInstaller session (most reliable on Android 10–15+)
-        val sessionOk = runCatching {
-            installViaPackageInstallerSession(context, apkFile)
-            true
-        }.getOrDefault(false)
-        if (sessionOk) return true
-
-        // Fallback 1: Standard FileProvider ACTION_VIEW package installer
-        val viewOk = runCatching {
-            val uri = FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
-                apkFile
-            )
-            val fallback = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, "application/vnd.android.package-archive")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(fallback)
-            true
-        }.getOrDefault(false)
-        if (viewOk) return true
-
-        // Fallback 2: Legacy ACTION_INSTALL_PACKAGE
         return runCatching {
             val uri = FileProvider.getUriForFile(
                 context,
                 "${context.packageName}.fileprovider",
                 apkFile
             )
-            @Suppress("DEPRECATION")
-            val legacy = Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
-                data = uri
+            Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
+                // Also grant via ClipData for strict OEM package installers (ColorOS / MIUI / Android 14+)
+                clipData = android.content.ClipData.newRawUri("Fluix.apk", uri)
             }
-            context.startActivity(legacy)
-            true
-        }.getOrDefault(false)
+        }.getOrNull()
     }
 
-    private fun installViaPackageInstallerSession(context: Context, apkFile: File) {
-        val installer = context.packageManager.packageInstaller
-        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
-            setAppPackageName(context.packageName)
-            setSize(apkFile.length())
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
-            }
+    fun launchSessionInstaller(context: Context, apkFile: File): Boolean {
+        _installFeedback.value = null
+        if (!apkFile.exists() || !isValidApkFile(apkFile)) {
+            _installFeedback.value = "Downloaded APK is missing or incomplete. Please check updates again."
+            return false
         }
-        val sessionId = installer.createSession(params)
-        val session = installer.openSession(sessionId)
-        try {
-            FileInputStream(apkFile).use { input ->
-                session.openWrite("fluix_update.apk", 0L, apkFile.length()).use { out ->
-                    input.copyTo(out)
-                    session.fsync(out)
-                }
+        return runCatching {
+            val installer = context.packageManager.packageInstaller
+            val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+                setAppPackageName(context.packageName)
+                setSize(apkFile.length())
             }
-            val callbackIntent = Intent(context, UpdateInstallReceiver::class.java)
-            val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
-            val pending = PendingIntent.getBroadcast(
-                context,
-                sessionId,
-                callbackIntent,
-                pendingFlags
-            )
-            session.commit(pending.intentSender)
-        } catch (t: Throwable) {
-            runCatching { session.abandon() }
-            throw t
-        } finally {
-            runCatching { session.close() }
+            val sessionId = installer.createSession(params)
+            val session = installer.openSession(sessionId)
+            try {
+                FileInputStream(apkFile).use { input ->
+                    session.openWrite("fluix_update.apk", 0L, apkFile.length()).use { out ->
+                        input.copyTo(out)
+                        session.fsync(out)
+                    }
+                }
+                val callbackIntent = Intent(context, UpdateInstallReceiver::class.java)
+                val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+                val pending = PendingIntent.getBroadcast(
+                    context,
+                    sessionId,
+                    callbackIntent,
+                    pendingFlags
+                )
+                session.commit(pending.intentSender)
+            } catch (t: Throwable) {
+                runCatching { session.abandon() }
+                throw t
+            } finally {
+                runCatching { session.close() }
+            }
+            true
+        }.getOrElse { err ->
+            _installFeedback.value = err.message ?: "Session installer failed."
+            false
         }
     }
 
@@ -333,30 +408,63 @@ object Updater {
         }
     }
 
-    fun openUnknownSourcesPermission(context: Context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            runCatching {
-                val intent = Intent(
-                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:${context.packageName}")
-                ).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    fun buildUnknownSourcesIntent(context: Context): Intent? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
+        return Intent(
+            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+            Uri.parse("package:${context.packageName}")
+        )
+    }
+
+    private fun checkSignatureConflict(context: Context, apkFile: File): String? {
+        return runCatching {
+            val pm = context.packageManager
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                PackageManager.GET_SIGNING_CERTIFICATES
+            } else {
+                @Suppress("DEPRECATION")
+                PackageManager.GET_SIGNATURES
+            }
+            @Suppress("DEPRECATION")
+            val archiveInfo = pm.getPackageArchiveInfo(apkFile.absolutePath, flags)
+                ?: return@runCatching "Could not read APK package metadata."
+            if (archiveInfo.packageName != context.packageName) {
+                return@runCatching "APK package (${archiveInfo.packageName}) does not match ${context.packageName}."
+            }
+            @Suppress("DEPRECATION")
+            val installedInfo = pm.getPackageInfo(context.packageName, flags)
+
+            val installedSigs = extractCertBytes(installedInfo)
+            val archiveSigs = extractCertBytes(archiveInfo)
+            if (installedSigs.isNotEmpty() && archiveSigs.isNotEmpty()) {
+                val sharesCert = installedSigs.any { inst -> archiveSigs.any { arc -> inst.contentEquals(arc) } }
+                if (!sharesCert) {
+                    return@runCatching "This APK was signed with a different key than the installed Fluix build, so Android will block an in-place update. Uninstall Fluix once or install the release build cleanly."
                 }
-                context.startActivity(intent)
+            }
+            null
+        }.getOrNull()
+    }
+
+    private fun extractCertBytes(info: android.content.pm.PackageInfo): List<ByteArray> {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val si = info.signingInfo
+            if (si != null) {
+                val signers = if (si.hasMultipleSigners()) si.apkContentsSigners else si.signingCertificateHistory
+                if (!signers.isNullOrEmpty()) {
+                    return signers.map { it.toByteArray() }
+                }
             }
         }
+        @Suppress("DEPRECATION")
+        return info.signatures?.map { it.toByteArray() }.orEmpty()
     }
 
     private fun isValidApkFile(file: File): Boolean {
         if (!file.exists() || file.length() < 100_000L) return false
         return runCatching {
-            FileInputStream(file).use { input ->
-                val header = ByteArray(4)
-                if (input.read(header) != 4) return@use false
-                header[0] == 0x50.toByte() &&
-                    header[1] == 0x4B.toByte() &&
-                    header[2] == 0x03.toByte() &&
-                    header[3] == 0x04.toByte()
+            ZipFile(file).use { zf ->
+                zf.getEntry("AndroidManifest.xml") != null
             }
         }.getOrDefault(false)
     }
@@ -447,26 +555,81 @@ fun UpdateSection(prefs: Prefs, accent: Color) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
-    var state by remember { mutableStateOf<UpdateState>(UpdateState.Idle) }
-    var manualCheck by remember { mutableStateOf(false) }
+    val state by Updater.state.collectAsState()
     val installFeedback by Updater.installFeedback.collectAsState()
+    var manualCheck by remember { mutableStateOf(false) }
     val accentBtnTint = if (accent.luminance() > 0.78f) Color.Black else Color.White
 
+    // Foreground ActivityResultLauncher for the standard Android APK installer
+    val installerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { res ->
+        if (res.resultCode == android.app.Activity.RESULT_CANCELED) {
+            Updater.reportInstallStatus(
+                "Installer closed before finishing. Tap Install update now to retry, or try Session installer / Open in browser."
+            )
+        }
+    }
+
+    fun launchStandardInstaller(apkFile: File) {
+        Updater.reportInstallStatus(null)
+        val intent = Updater.buildStandardInstallIntent(context, apkFile) ?: return
+        runCatching {
+            installerLauncher.launch(intent)
+        }.onFailure {
+            // Fallback: try with NEW_TASK or PackageInstaller session
+            runCatching {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+            }.onFailure {
+                if (!Updater.launchSessionInstaller(context, apkFile)) {
+                    Updater.reportInstallStatus("Unable to launch Android installer. Try Open APK link in browser.")
+                }
+            }
+        }
+    }
+
+    val permLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        Updater.refreshStateFromCache(context)
+        val ready = Updater.state.value as? UpdateState.ReadyToInstall
+        if (ready != null) {
+            launchStandardInstaller(ready.apkFile)
+        }
+    }
+
+    // Forward any PackageInstaller STATUS_PENDING_USER_ACTION prompt directly through the foreground Activity
     LaunchedEffect(Unit) {
-        delay(900)
-        state = UpdateState.Checking
-        val res = Updater.check(context, prefs)
-        state = if (res is UpdateState.Error && !manualCheck) UpdateState.Idle else res
+        Updater.pendingConfirmIntent.collect { confirmIntent ->
+            val fgIntent = Intent(confirmIntent).apply {
+                flags = flags and Intent.FLAG_ACTIVITY_NEW_TASK.inv()
+            }
+            runCatching {
+                installerLauncher.launch(fgIntent)
+            }.onFailure {
+                runCatching {
+                    confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(confirmIntent)
+                }.onFailure {
+                    Updater.reportInstallStatus("Tap Install update now to confirm installation.")
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        val current = Updater.state.value
+        if (current is UpdateState.Idle) {
+            delay(700)
+            Updater.check(context, prefs, silentOnError = !manualCheck)
+        }
     }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                val pending = state as? UpdateState.NeedsInstallPermission
-                if (pending != null && Updater.canInstallInApp(context)) {
-                    state = UpdateState.ReadyToInstall(pending.apkFile)
-                    Updater.launchInAppInstaller(context, pending.apkFile)
-                }
+                Updater.refreshStateFromCache(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -495,7 +658,7 @@ fun UpdateSection(prefs: Prefs, accent: Color) {
             ) { s ->
                 when (s) {
                     UpdateState.Idle ->
-                        Text("Updates apply directly inside Fluix without leaving the app.", color = Color(0xFF9A9AA6), fontSize = 13.sp)
+                        Text("Updates download and install directly inside Fluix.", color = Color(0xFF9A9AA6), fontSize = 13.sp)
                     UpdateState.Checking ->
                         Text("Checking GitHub releases...", color = Color(0xFFD4D4DC), fontSize = 13.sp)
                     UpdateState.UpToDate ->
@@ -513,9 +676,11 @@ fun UpdateSection(prefs: Prefs, accent: Color) {
                             )
                         }
                     is UpdateState.NeedsInstallPermission ->
-                        Text("Allow Fluix to install updates once, then tap Install.", color = Color(0xFFFBBF24), fontSize = 13.sp)
+                        Text("Allow Fluix to install unknown apps once, then install will start automatically.", color = Color(0xFFFBBF24), fontSize = 13.sp)
                     is UpdateState.ReadyToInstall ->
-                        Text("Update downloaded! Tap Install to apply inside Fluix.", color = accent, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text("Update downloaded! Tap Install to apply.", color = accent, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    is UpdateState.SignatureConflict ->
+                        Text(s.detail, color = Color(0xFFFBBF24), fontSize = 12.sp, lineHeight = 17.sp)
                     is UpdateState.Error ->
                         Text(s.message, color = Color(0xFFEF4444), fontSize = 13.sp)
                 }
@@ -539,8 +704,7 @@ fun UpdateSection(prefs: Prefs, accent: Color) {
                         manualCheck = true
                         Updater.reportInstallStatus(null)
                         scope.launch {
-                            state = UpdateState.Checking
-                            state = Updater.check(context, prefs)
+                            Updater.check(context, prefs, silentOnError = false)
                         }
                     }
                 ) {
@@ -565,22 +729,8 @@ fun UpdateSection(prefs: Prefs, accent: Color) {
                         Spacer(Modifier.height(8.dp))
                         Button(
                             onClick = {
-                                scope.launch {
-                                    state = UpdateState.Downloading(0.05f)
-                                    val res = Updater.downloadApkInApp(context, avail.apkUrl) { p ->
-                                        state = UpdateState.Downloading(p)
-                                    }
-                                    res.onSuccess { file ->
-                                        if (Updater.canInstallInApp(context)) {
-                                            state = UpdateState.ReadyToInstall(file)
-                                            Updater.launchInAppInstaller(context, file)
-                                        } else {
-                                            state = UpdateState.NeedsInstallPermission(file)
-                                            Updater.openUnknownSourcesPermission(context)
-                                        }
-                                    }.onFailure { err ->
-                                        state = UpdateState.Error(err.message ?: "In-app download failed", avail.apkUrl)
-                                    }
+                                Updater.startDownload(context, avail) { downloadedFile ->
+                                    launchStandardInstaller(downloadedFile)
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = accentBtnTint),
@@ -602,7 +752,16 @@ fun UpdateSection(prefs: Prefs, accent: Color) {
                     Column {
                         Spacer(Modifier.height(8.dp))
                         Button(
-                            onClick = { Updater.openUnknownSourcesPermission(context) },
+                            onClick = {
+                                val intent = Updater.buildUnknownSourcesIntent(context)
+                                if (intent != null) {
+                                    runCatching { permLauncher.launch(intent) }
+                                        .onFailure {
+                                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            runCatching { context.startActivity(intent) }
+                                        }
+                                }
+                            },
                             colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = accentBtnTint),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -622,26 +781,40 @@ fun UpdateSection(prefs: Prefs, accent: Color) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Spacer(Modifier.height(8.dp))
                         Button(
-                            onClick = { Updater.launchInAppInstaller(context, ready.apkFile) },
+                            onClick = { launchStandardInstaller(ready.apkFile) },
                             colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = accentBtnTint),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text("Install update now", fontWeight = FontWeight.SemiBold)
                         }
                         if (!installFeedback.isNullOrBlank()) {
-                            OutlinedButton(
-                                onClick = {
-                                    Updater.openApkInBrowser(
-                                        context,
-                                        "https://github.com/${BuildConfig.REPO}/releases/download/latest/Fluix.apk"
-                                    )
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("Open APK link in browser", color = Color.White)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = { Updater.launchSessionInstaller(context, ready.apkFile) },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Session installer", color = Color.White, fontSize = 12.sp)
+                                }
+                                OutlinedButton(
+                                    onClick = { Updater.openApkInBrowser(context, ready.apkUrl) },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Open in browser", color = Color.White, fontSize = 12.sp)
+                                }
                             }
                         }
                     }
+                }
+            }
+
+            val conflict = state as? UpdateState.SignatureConflict
+            if (conflict != null) {
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { Updater.openApkInBrowser(context, conflict.apkUrl) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Open APK link in browser", color = Color.White)
                 }
             }
 
