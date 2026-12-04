@@ -116,29 +116,42 @@ fun trimSquareShortcutBitmap(bmp: Bitmap): Bitmap {
     val pixels = IntArray(w * h)
     safeBmp.getPixels(pixels, 0, w, 0, 0, w, h)
 
-    var minX = w
-    var minY = h
-    var maxX = -1
-    var maxY = -1
-    for (y in 0 until h) {
-        val rowOffset = y * w
-        for (x in 0 until w) {
-            val alpha = (pixels[rowOffset + x] ushr 24) and 0xFF
-            if (alpha > 20) {
-                if (x < minX) minX = x
-                if (x > maxX) maxX = x
-                if (y < minY) minY = y
-                if (y > maxY) maxY = y
+    fun scanBounds(alphaThreshold: Int): IntArray? {
+        var minX = w
+        var minY = h
+        var maxX = -1
+        var maxY = -1
+        for (y in 0 until h) {
+            val rowOffset = y * w
+            for (x in 0 until w) {
+                val alpha = (pixels[rowOffset + x] ushr 24) and 0xFF
+                if (alpha > alphaThreshold) {
+                    if (x < minX) minX = x
+                    if (x > maxX) maxX = x
+                    if (y < minY) minY = y
+                    if (y > maxY) maxY = y
+                }
             }
         }
+        return if (maxX > minX && maxY > minY) intArrayOf(minX, minY, maxX, maxY) else null
     }
 
-    if (maxX <= minX || maxY <= minY) return safeBmp
+    // Use 25% alpha threshold first so outer drop shadows / glow halos don't shrink the icon body;
+    // fall back to lower threshold for ultra-light wireframe icons.
+    val bounds = scanBounds(64) ?: scanBounds(16) ?: return safeBmp
+    val minX = bounds[0]
+    val minY = bounds[1]
+    val maxX = bounds[2]
+    val maxY = bounds[3]
+
     val cw = maxX - minX + 1
     val ch = maxY - minY + 1
-    if (cw > w * 0.92f && ch > h * 0.92f) return safeBmp
+    if (minX <= 1 && minY <= 1 && maxX >= w - 2 && maxY >= h - 2) return safeBmp
 
-    val side = maxOf(cw, ch).coerceAtLeast(8)
+    val innerSide = maxOf(cw, ch).coerceAtLeast(8)
+    // Match native Android app icon mask footprint (~2% outer bleed vs 0% edge-to-edge)
+    val margin = (innerSide * 0.02f).toInt()
+    val side = (innerSide + margin * 2).coerceAtLeast(8)
     val out = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(out)
     val srcRect = android.graphics.Rect(minX, minY, maxX + 1, maxY + 1)
@@ -186,8 +199,17 @@ fun resolveHomeItemBitmap(
     apps: List<AppEntry>,
     shortcutIcons: Map<String, Bitmap>
 ): Bitmap? {
+    if (item.type == HomeItemType.SHORTCUT || item.type == HomeItemType.WIDGET) {
+        shortcutIcons[item.id]?.let { return it }
+    }
     if (item.customIconPath.isNotBlank()) {
-        loadCustomIconBitmap(item.customIconPath)?.let { return it }
+        loadCustomIconBitmap(item.customIconPath)?.let { raw ->
+            return if (item.type == HomeItemType.SHORTCUT && item.colSpan == 1 && item.rowSpan == 1) {
+                trimSquareShortcutBitmap(raw)
+            } else {
+                raw
+            }
+        }
     }
     return when (item.type) {
         HomeItemType.APP ->
@@ -208,8 +230,17 @@ fun resolveFolderChildBitmap(
     apps: List<AppEntry>,
     shortcutIcons: Map<String, Bitmap>
 ): Bitmap? {
+    if (child.type == HomeItemType.SHORTCUT) {
+        shortcutIcons[child.id]?.let { return it }
+    }
     if (child.customIconPath.isNotBlank()) {
-        loadCustomIconBitmap(child.customIconPath)?.let { return it }
+        loadCustomIconBitmap(child.customIconPath)?.let { raw ->
+            return if (child.type == HomeItemType.SHORTCUT) {
+                trimSquareShortcutBitmap(raw)
+            } else {
+                raw
+            }
+        }
     }
     return when (child.type) {
         HomeItemType.SHORTCUT ->

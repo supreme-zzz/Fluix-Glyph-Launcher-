@@ -754,8 +754,8 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                                   setContextHomeItem(item);
                                 }}
                                 title="Right-click for Move / Resize / Remove"
-                                className={`rounded-2xl flex flex-col items-center justify-center transition-all cursor-pointer active:scale-95 ${
-                                  isMultiCell ? 'p-0.5' : 'pt-1 px-0.5 justify-start'
+                                className={`rounded-2xl flex flex-col items-center transition-all cursor-pointer active:scale-95 ${
+                                  isMultiCell ? 'p-0.5 justify-center' : 'pt-1 px-0.5 justify-start'
                                 }`}
                                 style={{
                                   gridColumn: `${item.col + 1} / span ${cs}`,

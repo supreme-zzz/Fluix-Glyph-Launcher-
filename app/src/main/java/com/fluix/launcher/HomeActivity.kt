@@ -1934,13 +1934,13 @@ private fun HomeGridItemTile(
                     )
                 }
             ),
-        contentAlignment = if (item.type == HomeItemType.WIDGET || item.colSpan > 1 || item.rowSpan > 1) {
+        contentAlignment = if (item.colSpan > 1 || item.rowSpan > 1 || item.type == HomeItemType.WIDGET) {
             Alignment.Center
         } else {
             Alignment.TopCenter
         }
     ) {
-        val itemBitmap = remember(item.id, item.customIconPath, apps, shortcutIcons) {
+        val itemBitmap = remember(item.id, item.customIconPath, item.colSpan, item.rowSpan, apps, shortcutIcons) {
             resolveHomeItemBitmap(item, apps, shortcutIcons)
         }
         when (item.type) {
@@ -2028,14 +2028,23 @@ private fun HomeGridItemTile(
                         }
                     }
                 } else {
-                    BadgedHomeIcon(
-                        bitmap = itemBitmap,
-                        label = item.label,
-                        iconShape = iconShape,
-                        badgeCount = badge,
-                        accent = accent,
-                        sizeDp = 50
-                    )
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp, start = 2.dp, end = 2.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            BadgedHomeIcon(
+                                bitmap = itemBitmap,
+                                label = item.label,
+                                iconShape = iconShape,
+                                badgeCount = badge,
+                                accent = accent,
+                                sizeDp = 50
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            HomeLabelText(item.label.ifBlank { item.packageName })
+                        }
+                    }
                 }
             }
             HomeItemType.FOLDER -> {
