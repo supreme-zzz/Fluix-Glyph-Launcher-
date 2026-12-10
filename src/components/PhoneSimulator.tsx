@@ -24,10 +24,8 @@ import {
   MapPin,
   MessageSquare,
   MoreHorizontal,
-  Move,
   Music,
   Phone,
-  Pin,
   PlusSquare,
   RefreshCw,
   Search,
@@ -66,8 +64,20 @@ interface PhoneSimulatorProps {
 type DeviceScreen = 'home' | 'settings_welcome' | 'settings_loading' | 'settings' | 'web_activity';
 type SettingsRoute = 'menu' | 'home_pins' | 'look' | 'others' | 'stealth';
 
-const HOME_COLS = 5;
+const HOME_COLS = 4;
 const HOME_ROWS = 6;
+
+function getIconRadiusPx(shape: IconShape, sizePx: number): number {
+  if (shape === 'circle') return Math.round(sizePx * 0.5 * 10) / 10;
+  if (shape === 'squircle') return Math.round(sizePx * 0.24 * 10) / 10;
+  return Math.round(sizePx * 0.09 * 10) / 10;
+}
+
+function getCardRadiusPx(shape: IconShape, minSidePx: number): number {
+  if (shape === 'circle') return Math.round(minSidePx * 0.24 * 10) / 10;
+  if (shape === 'squircle') return Math.round(minSidePx * 0.16 * 10) / 10;
+  return Math.round(minSidePx * 0.06 * 10) / 10;
+}
 
 const ACCENT_SWATCHES = [
   { name: 'Mono', hue: 210, sat: 0, color: '#FFFFFF' },
@@ -132,49 +142,56 @@ function findTopLeftSlot(
   return { page: page + 1, row: 0, col: 0 };
 }
 
-function renderAppGlyph(packageName: string, monogram: string) {
-  const cls = 'w-4 h-4 text-white';
+function renderAppGlyph(packageName: string, monogram: string, iconPx: number = 16) {
+  const style = { width: iconPx, height: iconPx };
   switch (packageName) {
     case 'com.android.calculator2':
-      return <Calculator className={cls} />;
+      return <Calculator className="text-white" style={style} />;
     case 'com.android.camera2':
-      return <Camera className={cls} />;
+      return <Camera className="text-white" style={style} />;
     case 'com.google.android.deskclock':
-      return <Clock className={cls} />;
+      return <Clock className="text-white" style={style} />;
     case 'com.android.contacts':
-      return <Users className={cls} />;
+      return <Users className="text-white" style={style} />;
     case 'com.android.documentsui':
-      return <Folder className={cls} />;
+      return <Folder className="text-white" style={style} />;
     case 'com.google.android.apps.photos':
-      return <ImageIcon className={cls} />;
+      return <ImageIcon className="text-white" style={style} />;
     case 'com.github.android':
-      return <GitBranch className={cls} />;
+      return <GitBranch className="text-white" style={style} />;
     case 'com.google.android.gm':
-      return <Mail className={cls} />;
+      return <Mail className="text-white" style={style} />;
     case 'com.google.android.apps.maps':
-      return <MapPin className={cls} />;
+      return <MapPin className="text-white" style={style} />;
     case 'com.google.android.apps.messaging':
-      return <MessageSquare className={cls} />;
+      return <MessageSquare className="text-white" style={style} />;
     case 'org.mozilla.firefox':
-      return <Compass className={cls} />;
+      return <Compass className="text-white" style={style} />;
     case 'md.obsidian':
-      return <FileText className={cls} />;
+      return <FileText className="text-white" style={style} />;
     case 'com.android.dialer':
-      return <Phone className={cls} />;
+      return <Phone className="text-white" style={style} />;
     case 'com.android.settings':
-      return <Settings className={cls} />;
+      return <Settings className="text-white" style={style} />;
     case 'org.thoughtcrime.securesms':
-      return <Shield className={cls} />;
+      return <Shield className="text-white" style={style} />;
     case 'com.spotify.music':
-      return <Music className={cls} />;
+      return <Music className="text-white" style={style} />;
     case 'com.termux':
-      return <TerminalIcon className={cls} />;
+      return <TerminalIcon className="text-white" style={style} />;
     case 'com.authenticator.vault':
-      return <Lock className={cls} />;
+      return <Lock className="text-white" style={style} />;
     case 'com.bank.mobile':
-      return <Wallet className={cls} />;
+      return <Wallet className="text-white" style={style} />;
     default:
-      return <span className="text-[11px] font-semibold text-white">{monogram}</span>;
+      return (
+        <span
+          className="font-semibold text-white leading-none"
+          style={{ fontSize: Math.max(10, Math.round(iconPx * 0.72)) }}
+        >
+          {monogram}
+        </span>
+      );
   }
 }
 
@@ -184,20 +201,55 @@ const AppIconTile: React.FC<{
   accentHex: string;
   shapeClass: string;
   sizeClass?: string;
-}> = ({ packageName, monogram, accentHex, shapeClass, sizeClass = 'w-10 h-10' }) => {
+  sizePx?: number;
+  borderRadiusPx?: number;
+  customIconUrl?: string;
+}> = ({
+  packageName,
+  monogram,
+  accentHex,
+  shapeClass,
+  sizeClass = 'w-10 h-10',
+  sizePx,
+  borderRadiusPx,
+  customIconUrl,
+}) => {
+  const glyphPx = sizePx ? Math.max(13, Math.round(sizePx * 0.42)) : 16;
+  const boxStyle: React.CSSProperties = {
+    ...(sizePx ? { width: sizePx, height: sizePx } : {}),
+    ...(borderRadiusPx !== undefined ? { borderRadius: borderRadiusPx } : {}),
+  };
+  if (customIconUrl) {
+    return (
+      <div
+        className={`${sizePx ? '' : sizeClass} ${borderRadiusPx === undefined ? shapeClass : ''} overflow-hidden flex items-center justify-center shrink-0`}
+        style={boxStyle}
+      >
+        <img
+          src={customIconUrl}
+          alt=""
+          draggable={false}
+          className="w-full h-full object-contain"
+        />
+      </div>
+    );
+  }
   if (packageName === 'com.fluix.launcher') {
     return (
-      <div className={`${sizeClass} ${shapeClass} bg-white flex items-center justify-center shadow-sm shrink-0`}>
-        <FourPointStar className="w-4 h-4" color="#000" />
+      <div
+        className={`${sizePx ? '' : sizeClass} ${borderRadiusPx === undefined ? shapeClass : ''} bg-white flex items-center justify-center shadow-sm shrink-0`}
+        style={boxStyle}
+      >
+        <FourPointStar style={{ width: glyphPx, height: glyphPx }} color="#000" />
       </div>
     );
   }
   return (
     <div
-      className={`${sizeClass} ${shapeClass} flex items-center justify-center shadow-sm shrink-0`}
-      style={{ backgroundColor: accentHex }}
+      className={`${sizePx ? '' : sizeClass} ${borderRadiusPx === undefined ? shapeClass : ''} flex items-center justify-center shadow-sm shrink-0`}
+      style={{ backgroundColor: accentHex, ...boxStyle }}
     >
-      {renderAppGlyph(packageName, monogram)}
+      {renderAppGlyph(packageName, monogram, glyphPx)}
     </div>
   );
 };
@@ -237,12 +289,46 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
   const [motionTestToggle, setMotionTestToggle] = useState(false);
   const [contextApp, setContextApp] = useState<AndroidAppItem | null>(null);
   const [contextHomeItem, setContextHomeItem] = useState<HomeGridItem | null>(null);
-  const [movingHomeItem, setMovingHomeItem] = useState<HomeGridItem | null>(null);
   const [currentPage, setCurrentPage] = useState(0);
   const [emptyMenuOpen, setEmptyMenuOpen] = useState(false);
 
+  type HoverDragTarget =
+    | { kind: 'grid'; page: number; row: number; col: number }
+    | { kind: 'dock'; insertIndex: number };
+
+  interface HoverDragSession {
+    item: HomeGridItem;
+    sourceApp?: AndroidAppItem;
+    isNewFromDrawer: boolean;
+    startX: number;
+    startY: number;
+    clientX: number;
+    clientY: number;
+    active: boolean;
+    movedBeyondTap: boolean;
+    target: HoverDragTarget | null;
+  }
+
+  const [hoverDrag, setHoverDrag] = useState<HoverDragSession | null>(null);
+  const hoverSessionRef = useRef<HoverDragSession | null>(null);
+  const holdTimerRef = useRef<number | null>(null);
+  const edgeFlipTimerRef = useRef<number | null>(null);
+  const pendingEdgeDirRef = useRef<number>(0);
+  const suppressNextClickRef = useRef(false);
+
+  const phoneScreenRef = useRef<HTMLDivElement | null>(null);
+  const homeGridRef = useRef<HTMLDivElement | null>(null);
+  const dockRef = useRef<HTMLDivElement | null>(null);
+  const iconFileInputRef = useRef<HTMLInputElement | null>(null);
   const dragStartY = useRef<number | null>(null);
   const drawerListRef = useRef<HTMLDivElement | null>(null);
+
+  const clampedAppSize = Math.max(85, Math.min(200, prefs.appSizePercent ?? 100));
+  const homeCellPx = Math.floor(Math.min(288 / Math.max(1, prefs.homeCols), 408 / Math.max(1, prefs.homeRows)));
+  const homeIconPx = Math.round(44 * (clampedAppSize / 100));
+  const dockIconPx = Math.min(44, homeIconPx);
+  const homeIconRadiusPx = getIconRadiusPx(prefs.iconShape, homeIconPx);
+  const dockIconRadiusPx = getIconRadiusPx(prefs.iconShape, dockIconPx);
 
   const accentHex = useMemo(
     () => hslToHex(prefs.accentHue, prefs.accentSaturation, 60),
@@ -353,43 +439,6 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
     setContextApp(null);
   };
 
-  const addAppToHomeTopLeft = (app: AndroidAppItem) => {
-    const existing = prefs.homeItems.find(
-      (item) => !item.isDock && item.type === 'app' && item.packageName === app.packageName
-    );
-    if (existing) {
-      setPrefs((prev) => ({
-        ...prev,
-        homeItems: prev.homeItems.filter((i) => i.id !== existing.id),
-      }));
-      setLaunchToast(`Removed ${app.label} from Home`);
-    } else {
-      setPrefs((prev) => {
-        const slot = findTopLeftSlot(prev.homeItems, prev.homeCols, prev.homeRows, currentPage);
-        const newItem: HomeGridItem = {
-          id: `app:${app.packageName}`,
-          type: 'app',
-          packageName: app.packageName,
-          label: app.label,
-          iconKey: app.monogram,
-          customTint: app.accentHex,
-          page: slot.page,
-          row: slot.row,
-          col: slot.col,
-          colSpan: 1,
-          rowSpan: 1,
-          isDock: false,
-        };
-        return {
-          ...prev,
-          homeItems: [...prev.homeItems, newItem],
-        };
-      });
-      setLaunchToast(`Added ${app.label} to top-left open slot`);
-    }
-    setContextApp(null);
-  };
-
   const simulateExternalPinRequest = (app: AndroidAppItem, initialCols: number = 1, initialRows: number = 1) => {
     if (!prefs.isDefaultLauncher) {
       setLaunchToast('Set Fluix as default Home first');
@@ -404,7 +453,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
     setPendingPinRequest({
       id: `${app.packageName}\u0001custom_${Date.now()}`,
       packageName: app.packageName,
-      shortcutId: `${app.label} (Glyph)`,
+      shortcutId: app.label,
       label: app.label,
       iconKey: app.monogram,
       customTint: app.accentHex,
@@ -439,70 +488,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
       };
     });
     setPendingPinRequest(null);
-    setLaunchToast(`Added ${pinReqCols}×${pinReqRows} to Home`);
-  };
-
-  const resizeHomeItem = (itemId: string, nextColSpan: number, nextRowSpan: number) => {
-    let resized = false;
-    setPrefs((prev) => {
-      const target = prev.homeItems.find((i) => i.id === itemId);
-      if (!target || target.isDock) return prev;
-      const cs = Math.max(1, Math.min(prev.homeCols, nextColSpan));
-      const rs = Math.max(1, Math.min(prev.homeRows, nextRowSpan));
-      const clampedCol = Math.max(0, Math.min(prev.homeCols - cs, target.col));
-      const clampedRow = Math.max(0, Math.min(prev.homeRows - rs, target.row));
-      if (!canFitOnPage(prev.homeItems, prev.homeCols, prev.homeRows, target.page, clampedRow, clampedCol, cs, rs, target.id)) {
-        return prev;
-      }
-      resized = true;
-      const updatedItem = { ...target, row: clampedRow, col: clampedCol, colSpan: cs, rowSpan: rs };
-      setContextHomeItem(updatedItem);
-      return {
-        ...prev,
-        homeItems: prev.homeItems.map((i) => (i.id === itemId ? updatedItem : i)),
-      };
-    });
-    if (!resized) {
-      setLaunchToast('Not enough open grid cells to resize');
-    }
-  };
-
-  const moveHomeItemTo = (itemId: string, row: number, col: number) => {
-    setPrefs((prev) => {
-      const moving = prev.homeItems.find((i) => i.id === itemId);
-      if (!moving) return prev;
-      const cs = moving.colSpan || 1;
-      const rs = moving.rowSpan || 1;
-      const safeRow = Math.max(0, Math.min(prev.homeRows - rs, row));
-      const safeCol = Math.max(0, Math.min(prev.homeCols - cs, col));
-      if (cs === 1 && rs === 1) {
-        const occupant = prev.homeItems.find(
-          (i) => !i.isDock && i.page === currentPage && i.row === safeRow && i.col === safeCol && i.id !== itemId && (i.colSpan || 1) === 1 && (i.rowSpan || 1) === 1
-        );
-        if (!canFitOnPage(prev.homeItems, prev.homeCols, prev.homeRows, currentPage, safeRow, safeCol, 1, 1, occupant ? occupant.id : itemId)) {
-          return prev;
-        }
-        return {
-          ...prev,
-          homeItems: prev.homeItems.map((i) => {
-            if (i.id === itemId) return { ...i, row: safeRow, col: safeCol };
-            if (occupant && i.id === occupant.id) {
-              return { ...i, row: moving.row, col: moving.col };
-            }
-            return i;
-          }),
-        };
-      }
-      if (!canFitOnPage(prev.homeItems, prev.homeCols, prev.homeRows, currentPage, safeRow, safeCol, cs, rs, itemId)) {
-        return prev;
-      }
-      return {
-        ...prev,
-        homeItems: prev.homeItems.map((i) => (i.id === itemId ? { ...i, row: safeRow, col: safeCol } : i)),
-      };
-    });
-    setMovingHomeItem(null);
-    setLaunchToast(`Moved to Row ${row + 1}, Col ${col + 1}`);
+    setLaunchToast(`Pinned ${pinReqCols}×${pinReqRows} to empty spot`);
   };
 
   const removeHomeItem = (itemId: string) => {
@@ -515,16 +501,364 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
     setLaunchToast('Removed from Home');
   };
 
+  const latestDragCtx = useRef({ prefs, currentPage });
+  latestDragCtx.current = { prefs, currentPage };
+
+  const computeHoverTarget = (
+    clientX: number,
+    clientY: number,
+    sessionItem: HomeGridItem,
+    activePage: number,
+    currentPrefs: FluixPrefs
+  ): HoverDragTarget | null => {
+    const cs = sessionItem.colSpan || 1;
+    const rs = sessionItem.rowSpan || 1;
+
+    if (cs === 1 && rs === 1 && currentPrefs.dockEnabled && dockRef.current) {
+      const dockRect = dockRef.current.getBoundingClientRect();
+      if (
+        clientY >= dockRect.top - 10 &&
+        clientY <= dockRect.bottom + 14 &&
+        clientX >= dockRect.left - 8 &&
+        clientX <= dockRect.right + 8
+      ) {
+        const otherDock = currentPrefs.homeItems
+          .filter((i) => i.isDock && i.id !== sessionItem.id)
+          .sort((a, b) => a.col - b.col);
+        if (otherDock.length < currentPrefs.homeCols) {
+          const slotW = dockRect.width / currentPrefs.homeCols;
+          const totalSlots = otherDock.length + 1;
+          const stripStartX = dockRect.left + (dockRect.width - totalSlots * slotW) / 2;
+          const relX = clientX - stripStartX;
+          const insertIndex = Math.max(0, Math.min(otherDock.length, Math.floor(relX / slotW)));
+          return { kind: 'dock', insertIndex };
+        }
+      }
+    }
+
+    if (homeGridRef.current) {
+      const gridRect = homeGridRef.current.getBoundingClientRect();
+      if (
+        clientY >= gridRect.top - 14 &&
+        clientY <= gridRect.bottom + 14 &&
+        clientX >= gridRect.left - 12 &&
+        clientX <= gridRect.right + 12
+      ) {
+        const cellW = gridRect.width / currentPrefs.homeCols;
+        const cellH = gridRect.height / currentPrefs.homeRows;
+        const rawCol = Math.round((clientX - gridRect.left) / cellW - cs / 2);
+        const rawRow = Math.round((clientY - gridRect.top) / cellH - rs / 2);
+        const col = Math.max(0, Math.min(currentPrefs.homeCols - cs, rawCol));
+        const row = Math.max(0, Math.min(currentPrefs.homeRows - rs, rawRow));
+        if (
+          canFitOnPage(
+            currentPrefs.homeItems,
+            currentPrefs.homeCols,
+            currentPrefs.homeRows,
+            activePage,
+            row,
+            col,
+            cs,
+            rs,
+            sessionItem.id
+          )
+        ) {
+          return { kind: 'grid', page: activePage, row, col };
+        }
+      }
+    }
+
+    return null;
+  };
+
+  useEffect(() => {
+    const clearTimers = () => {
+      if (holdTimerRef.current !== null) {
+        window.clearTimeout(holdTimerRef.current);
+        holdTimerRef.current = null;
+      }
+      if (edgeFlipTimerRef.current !== null) {
+        window.clearTimeout(edgeFlipTimerRef.current);
+        edgeFlipTimerRef.current = null;
+      }
+      pendingEdgeDirRef.current = 0;
+    };
+
+    const handlePointerMove = (e: PointerEvent) => {
+      const s = hoverSessionRef.current;
+      if (!s) return;
+
+      const dist = Math.hypot(e.clientX - s.startX, e.clientY - s.startY);
+      const { prefs: curPrefs, currentPage: curPage } = latestDragCtx.current;
+
+      if (!s.active && dist > 8) {
+        if (holdTimerRef.current !== null) {
+          window.clearTimeout(holdTimerRef.current);
+          holdTimerRef.current = null;
+        }
+        s.active = true;
+        s.movedBeyondTap = true;
+        if (s.isNewFromDrawer) {
+          setDrawerOpen(false);
+          setDrawerSearchOpen(false);
+          setQuery('');
+        }
+      }
+
+      if (s.active) {
+        if (dist > 10) s.movedBeyondTap = true;
+        s.clientX = e.clientX;
+        s.clientY = e.clientY;
+        s.target = computeHoverTarget(e.clientX, e.clientY, s.item, curPage, curPrefs);
+
+        if (phoneScreenRef.current && curPrefs.homePageCount > 1) {
+          const rect = phoneScreenRef.current.getBoundingClientRect();
+          const dir =
+            e.clientX < rect.left + 26 && curPage > 0
+              ? -1
+              : e.clientX > rect.right - 26 && curPage < curPrefs.homePageCount - 1
+              ? 1
+              : 0;
+          if (dir !== pendingEdgeDirRef.current) {
+            if (edgeFlipTimerRef.current !== null) {
+              window.clearTimeout(edgeFlipTimerRef.current);
+              edgeFlipTimerRef.current = null;
+            }
+            pendingEdgeDirRef.current = dir;
+            if (dir !== 0) {
+              edgeFlipTimerRef.current = window.setTimeout(() => {
+                setCurrentPage((p) => {
+                  const next = Math.max(0, Math.min(latestDragCtx.current.prefs.homePageCount - 1, p + dir));
+                  const sess = hoverSessionRef.current;
+                  if (sess && sess.active) {
+                    sess.target = computeHoverTarget(
+                      sess.clientX,
+                      sess.clientY,
+                      sess.item,
+                      next,
+                      latestDragCtx.current.prefs
+                    );
+                    setHoverDrag({ ...sess });
+                  }
+                  return next;
+                });
+                pendingEdgeDirRef.current = 0;
+                edgeFlipTimerRef.current = null;
+              }, 380);
+            }
+          }
+        }
+
+        setHoverDrag({ ...s });
+      }
+    };
+
+    const handlePointerUp = () => {
+      const s = hoverSessionRef.current;
+      clearTimers();
+      if (!s) return;
+      hoverSessionRef.current = null;
+
+      if (!s.active) {
+        setHoverDrag(null);
+        return;
+      }
+
+      suppressNextClickRef.current = true;
+      window.setTimeout(() => {
+        suppressNextClickRef.current = false;
+      }, 80);
+
+      if (!s.movedBeyondTap) {
+        setHoverDrag(null);
+        if (s.isNewFromDrawer && s.sourceApp) {
+          setContextApp(s.sourceApp);
+        } else if (!s.isNewFromDrawer) {
+          setContextHomeItem(s.item);
+        }
+        return;
+      }
+
+      const finalTarget = s.target;
+      setHoverDrag(null);
+
+      if (!finalTarget) {
+        setLaunchToast('Place on an empty space');
+        return;
+      }
+
+      if (finalTarget.kind === 'dock') {
+        setPrefs((prev) => {
+          const otherDock = prev.homeItems
+            .filter((i) => i.isDock && i.id !== s.item.id)
+            .sort((a, b) => a.col - b.col);
+          if (otherDock.length >= prev.homeCols) return prev;
+          const insertIdx = Math.max(0, Math.min(otherDock.length, finalTarget.insertIndex));
+          const updatedItem: HomeGridItem = {
+            ...s.item,
+            page: 0,
+            row: 0,
+            col: insertIdx,
+            colSpan: 1,
+            rowSpan: 1,
+            isDock: true,
+          };
+          otherDock.splice(insertIdx, 0, updatedItem);
+          const reindexedDock = otherDock.map((it, idx) => ({ ...it, col: idx, isDock: true }));
+          const nonDock = prev.homeItems.filter((i) => !i.isDock && i.id !== s.item.id);
+          return { ...prev, homeItems: [...nonDock, ...reindexedDock] };
+        });
+        setLaunchToast(`Placed ${s.item.label} in symmetrical dock`);
+      } else {
+        setPrefs((prev) => {
+          const cs = s.item.colSpan || 1;
+          const rs = s.item.rowSpan || 1;
+          if (
+            !canFitOnPage(
+              prev.homeItems,
+              prev.homeCols,
+              prev.homeRows,
+              finalTarget.page,
+              finalTarget.row,
+              finalTarget.col,
+              cs,
+              rs,
+              s.item.id
+            )
+          ) {
+            return prev;
+          }
+          const placed: HomeGridItem = {
+            ...s.item,
+            page: finalTarget.page,
+            row: finalTarget.row,
+            col: finalTarget.col,
+            isDock: false,
+          };
+          const remaining = prev.homeItems.filter((i) => i.id !== s.item.id);
+          const nonDock = remaining.filter((i) => !i.isDock);
+          const dock = remaining
+            .filter((i) => i.isDock)
+            .sort((a, b) => a.col - b.col)
+            .map((it, idx) => ({ ...it, col: idx }));
+          return { ...prev, homeItems: [...nonDock, ...dock, placed] };
+        });
+        setLaunchToast(`Placed ${s.item.label} at Row ${finalTarget.row + 1}, Col ${finalTarget.col + 1}`);
+      }
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
+    return () => {
+      clearTimers();
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
+    };
+  }, [setPrefs]);
+
+  const startHomeOrDockHoverPress = (e: React.PointerEvent, item: HomeGridItem) => {
+    if (e.button !== 0 || contextHomeItem || contextApp || emptyMenuOpen || pendingPinRequest) return;
+    e.stopPropagation();
+    dragStartY.current = null;
+    if (holdTimerRef.current !== null) window.clearTimeout(holdTimerRef.current);
+
+    const session: HoverDragSession = {
+      item,
+      isNewFromDrawer: false,
+      startX: e.clientX,
+      startY: e.clientY,
+      clientX: e.clientX,
+      clientY: e.clientY,
+      active: false,
+      movedBeyondTap: false,
+      target: null,
+    };
+    hoverSessionRef.current = session;
+
+    holdTimerRef.current = window.setTimeout(() => {
+      const s = hoverSessionRef.current;
+      if (!s) return;
+      s.active = true;
+      s.target = computeHoverTarget(
+        s.clientX,
+        s.clientY,
+        s.item,
+        latestDragCtx.current.currentPage,
+        latestDragCtx.current.prefs
+      );
+      setHoverDrag({ ...s });
+      holdTimerRef.current = null;
+    }, 280);
+  };
+
+  const startDrawerAppHoverPress = (e: React.PointerEvent, app: AndroidAppItem) => {
+    if (e.button !== 0 || contextApp || pendingPinRequest) return;
+    dragStartY.current = e.clientY;
+    if (holdTimerRef.current !== null) window.clearTimeout(holdTimerRef.current);
+
+    const tempItem: HomeGridItem = {
+      id: `app:${app.packageName}:${Date.now()}`,
+      type: 'app',
+      packageName: app.packageName,
+      label: app.label,
+      iconKey: app.monogram,
+      customTint: app.accentHex,
+      page: currentPage,
+      row: 0,
+      col: 0,
+      colSpan: 1,
+      rowSpan: 1,
+      isDock: false,
+    };
+    const session: HoverDragSession = {
+      item: tempItem,
+      sourceApp: app,
+      isNewFromDrawer: true,
+      startX: e.clientX,
+      startY: e.clientY,
+      clientX: e.clientX,
+      clientY: e.clientY,
+      active: false,
+      movedBeyondTap: false,
+      target: null,
+    };
+    hoverSessionRef.current = session;
+
+    holdTimerRef.current = window.setTimeout(() => {
+      const s = hoverSessionRef.current;
+      if (!s) return;
+      s.active = true;
+      setDrawerOpen(false);
+      setDrawerSearchOpen(false);
+      setQuery('');
+      s.target = computeHoverTarget(
+        s.clientX,
+        s.clientY,
+        s.item,
+        latestDragCtx.current.currentPage,
+        latestDragCtx.current.prefs
+      );
+      setHoverDrag({ ...s });
+      holdTimerRef.current = null;
+    }, 280);
+  };
+
   const handleCanvasPointerDown = (e: React.PointerEvent) => {
+    if (hoverSessionRef.current?.active) return;
     dragStartY.current = e.clientY;
   };
 
   const handleCanvasPointerUp = (e: React.PointerEvent) => {
-    if (dragStartY.current === null) return;
+    if (dragStartY.current === null || hoverSessionRef.current?.active || suppressNextClickRef.current) {
+      dragStartY.current = null;
+      return;
+    }
     const dy = e.clientY - dragStartY.current;
     dragStartY.current = null;
 
-    if (dy < -44 && !drawerOpen && !movingHomeItem) {
+    if (dy < -44 && !drawerOpen) {
       setDrawerSearchOpen(false);
       setDrawerOpen(true);
       return;
@@ -548,7 +882,10 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
         <div className="relative w-[340px] h-[690px] rounded-[42px] bg-neutral-950 p-[10px] border border-neutral-800 shadow-2xl select-none">
           <div className="absolute top-[18px] left-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-black border border-neutral-800 z-40" />
 
-          <div className="relative w-full h-full rounded-[32px] overflow-hidden bg-black text-white flex flex-col">
+          <div
+            ref={phoneScreenRef}
+            className="relative w-full h-full rounded-[32px] overflow-hidden bg-black text-white flex flex-col"
+          >
             {/* Status Bar */}
             <div className="relative z-30 flex items-center justify-between px-6 pt-3 pb-1.5 text-[11px] font-medium text-white/90 tabular-nums pointer-events-none">
               <span>00:41</span>
@@ -664,7 +1001,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
 
                 {/* Multi-page Home Grid + Page Indicators + Dock */}
                 <div
-                  className="relative z-10 flex-1 flex flex-col justify-between px-2.5 pt-2 pb-3"
+                  className="relative z-10 flex-1 flex flex-col justify-between px-4 pt-1 pb-3"
                   style={{
                     opacity: drawerOpen ? 0 : 1,
                     transform: drawerOpen ? 'scale(0.92)' : 'scale(1)',
@@ -672,26 +1009,15 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                     transition: `opacity ${motionSpec.durationMs}ms ${motionSpec.easing}, transform ${motionSpec.durationMs}ms ${motionSpec.easing}`,
                   }}
                 >
-                  <div className="space-y-1 flex-1 flex flex-col justify-between">
-                      {movingHomeItem && (
-                        <div className="mx-1 mb-1 px-3 py-1.5 rounded-xl bg-neutral-900/90 border border-white/15 flex items-center justify-between text-[11px]">
-                          <span>Tap a spot for {movingHomeItem.label}</span>
-                          <button
-                            type="button"
-                            onClick={() => setMovingHomeItem(null)}
-                            className="font-semibold"
-                            style={{ color: accentHex }}
-                          >
-                            Done
-                          </button>
-                        </div>
-                      )}
-
+                  <div className="flex-1 flex flex-col items-center justify-center">
                       <div
-                        className="grid gap-1"
+                        ref={homeGridRef}
+                        className="relative grid gap-0 mx-auto"
                         style={{
-                          gridTemplateColumns: `repeat(${prefs.homeCols}, minmax(0, 1fr))`,
-                          gridTemplateRows: `repeat(${prefs.homeRows}, 62px)`,
+                          width: homeCellPx * prefs.homeCols,
+                          height: homeCellPx * prefs.homeRows,
+                          gridTemplateColumns: `repeat(${prefs.homeCols}, ${homeCellPx}px)`,
+                          gridTemplateRows: `repeat(${prefs.homeRows}, ${homeCellPx}px)`,
                         }}
                       >
                         {Array.from({ length: prefs.homeRows * prefs.homeCols }).map((_, idx) => {
@@ -701,6 +1027,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                             (i) =>
                               !i.isDock &&
                               i.page === currentPage &&
+                              i.id !== (hoverDrag?.active ? hoverDrag.item.id : undefined) &&
                               r >= i.row &&
                               r < i.row + (i.rowSpan || 1) &&
                               c >= i.col &&
@@ -710,27 +1037,44 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                           return (
                             <div
                               key={`empty-${r}-${c}`}
-                              onClick={() => {
-                                if (movingHomeItem) {
-                                  moveHomeItemTo(movingHomeItem.id, r, c);
-                                }
-                              }}
                               onContextMenu={(e) => {
                                 e.preventDefault();
                                 setEmptyMenuOpen(true);
                               }}
                               title="Right-click for Home options"
-                              className={`h-[62px] rounded-xl transition-all ${
-                                movingHomeItem ? 'border border-dashed cursor-pointer hover:bg-white/10' : ''
-                              }`}
+                              className="transition-all"
                               style={{
+                                width: homeCellPx,
+                                height: homeCellPx,
                                 gridColumnStart: c + 1,
                                 gridRowStart: r + 1,
-                                borderColor: movingHomeItem ? 'rgba(255,255,255,0.22)' : 'transparent',
+                                borderRadius: getCardRadiusPx(prefs.iconShape, homeCellPx),
+                                border: hoverDrag?.active ? '1px dashed rgba(255,255,255,0.16)' : '1px solid transparent',
                               }}
                             />
                           );
                         })}
+
+                        {/* Empty-space hover target indicator */}
+                        {hoverDrag?.active &&
+                          hoverDrag.target?.kind === 'grid' &&
+                          hoverDrag.target.page === currentPage && (() => {
+                            const cs = hoverDrag.item.colSpan || 1;
+                            const rs = hoverDrag.item.rowSpan || 1;
+                            const minSide = Math.min(cs * homeCellPx, rs * homeCellPx);
+                            return (
+                              <div
+                                className="pointer-events-none z-10 transition-all"
+                                style={{
+                                  gridColumn: `${hoverDrag.target.col + 1} / span ${cs}`,
+                                  gridRow: `${hoverDrag.target.row + 1} / span ${rs}`,
+                                  borderRadius: getCardRadiusPx(prefs.iconShape, minSide),
+                                  backgroundColor: `${accentHex}24`,
+                                  border: `1.5px solid ${accentHex}`,
+                                }}
+                              />
+                            );
+                          })()}
 
                         {prefs.homeItems
                           .filter((i) => !i.isDock && i.page === currentPage)
@@ -738,38 +1082,48 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                             const cs = item.colSpan || 1;
                             const rs = item.rowSpan || 1;
                             const isMultiCell = cs > 1 || rs > 1;
-                            const isSelectedMove = movingHomeItem?.id === item.id;
+                            const isHoveredSource = hoverDrag?.active && hoverDrag.item.id === item.id;
+                            const minCardSide = Math.min(cs * homeCellPx, rs * homeCellPx);
+                            const cardRadius = getCardRadiusPx(prefs.iconShape, minCardSide);
+                            const rimWidth = Math.max(1, Number((minCardSide * 0.012).toFixed(2)));
                             return (
                               <div
                                 key={item.id}
+                                onPointerDown={(e) => startHomeOrDockHoverPress(e, item)}
                                 onClick={() => {
-                                  if (movingHomeItem) {
-                                    moveHomeItemTo(movingHomeItem.id, item.row, item.col);
-                                  } else {
-                                    setLaunchToast(`Opened ${item.label}`);
-                                  }
+                                  if (suppressNextClickRef.current) return;
+                                  setLaunchToast(`Opened ${item.label}`);
                                 }}
                                 onContextMenu={(e) => {
                                   e.preventDefault();
                                   setContextHomeItem(item);
                                 }}
-                                title="Right-click for Move / Resize / Remove"
-                                className={`rounded-2xl flex flex-col items-center transition-all cursor-pointer active:scale-95 ${
-                                  isMultiCell ? 'p-0.5 justify-center' : 'pt-1 px-0.5 justify-start'
+                                title="Hold & drag to hover onto empty space · Right-click for App Size & Edit Icon"
+                                className={`p-0 flex flex-col items-center transition-all cursor-grab active:cursor-grabbing touch-none ${
+                                  isMultiCell ? 'justify-center overflow-hidden' : 'justify-start overflow-visible'
                                 }`}
                                 style={{
                                   gridColumn: `${item.col + 1} / span ${cs}`,
                                   gridRow: `${item.row + 1} / span ${rs}`,
-                                  border: isSelectedMove ? `1.5px solid ${accentHex}` : '1px solid transparent',
+                                  opacity: isHoveredSource ? 0.22 : 1,
                                 }}
                               >
                                 {isMultiCell ? (
                                   <div
-                                    className="w-full h-full rounded-[18px] flex flex-col items-center justify-center shadow-md border border-white/20"
-                                    style={{ backgroundColor: item.customTint || '#3B82F6' }}
+                                    className="w-full h-full flex flex-col items-center justify-center shadow-md"
+                                    style={{
+                                      backgroundColor: '#151517',
+                                      borderRadius: cardRadius,
+                                      border: `${rimWidth}px solid rgba(255,255,255,0.28)`,
+                                    }}
                                   >
-                                    {renderAppGlyph(item.packageName, item.iconKey)}
-                                    <span className="mt-1 text-[10px] font-semibold text-white/95 drop-shadow">
+                                    <div
+                                      className="w-8 h-8 rounded-lg flex items-center justify-center"
+                                      style={{ backgroundColor: item.customTint || '#3B82F6' }}
+                                    >
+                                      {renderAppGlyph(item.packageName, item.iconKey, 18)}
+                                    </div>
+                                    <span className="mt-1.5 text-[11px] font-medium tracking-[-0.02em] leading-none text-white/95 truncate max-w-[90%]">
                                       {item.label} ({cs}×{rs})
                                     </span>
                                   </div>
@@ -781,7 +1135,9 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                                         monogram={item.iconKey}
                                         accentHex={item.customTint || '#3B82F6'}
                                         shapeClass={shapeClass}
-                                        sizeClass="w-10 h-10"
+                                        sizePx={homeIconPx}
+                                        borderRadiusPx={homeIconRadiusPx}
+                                        customIconUrl={item.customIconUrl}
                                       />
                                       {prefs.notificationBadgesEnabled &&
                                         item.packageName === 'com.google.android.gm' && (
@@ -791,7 +1147,10 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                                           />
                                         )}
                                     </div>
-                                    <span className="mt-0.5 text-[10px] text-white/95 truncate max-w-[54px] drop-shadow">
+                                    <span
+                                      className="mt-[2px] mb-[4px] text-[11px] leading-none tracking-[-0.02em] text-white truncate max-w-full"
+                                      style={{ textShadow: '0 1px 3px rgba(0,0,0,0.9)' }}
+                                    >
                                       {item.label}
                                     </span>
                                   </>
@@ -833,47 +1192,105 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                         </button>
                       </div>
 
-                      {prefs.dockEnabled && (
-                        <div
-                          className="grid gap-1 px-1.5 py-2 rounded-2xl bg-black/45 border border-white/15 backdrop-blur-md"
-                          style={{ gridTemplateColumns: `repeat(${prefs.homeCols}, minmax(0, 1fr))` }}
-                        >
-                          {Array.from({ length: prefs.homeCols }).map((_, cIdx) => {
-                            const dockItem = prefs.homeItems.find((i) => i.isDock && i.col === cIdx);
-                            return (
-                              <div
-                                key={`dock-${cIdx}`}
-                                onClick={() => dockItem && setLaunchToast(`Opened ${dockItem.label}`)}
-                                onContextMenu={(e) => {
-                                  e.preventDefault();
-                                  if (dockItem) setContextHomeItem(dockItem);
-                                  else setEmptyMenuOpen(true);
-                                }}
-                                className="h-11 flex items-center justify-center cursor-pointer active:scale-90 transition-transform"
-                              >
-                                {dockItem && (
-                                  <div className="relative">
-                                    <AppIconTile
-                                      packageName={dockItem.packageName}
-                                      monogram={dockItem.iconKey}
-                                      accentHex={dockItem.customTint || '#3B82F6'}
-                                      shapeClass={shapeClass}
-                                      sizeClass="w-10 h-10"
-                                    />
-                                    {prefs.notificationBadgesEnabled &&
-                                      dockItem.packageName === 'com.google.android.apps.messaging' && (
-                                        <span
-                                          className="absolute -top-0.5 -right-0.5 w-3 h-3 rounded-full border border-black"
-                                          style={{ backgroundColor: accentHex }}
-                                        />
-                                      )}
-                                  </div>
-                                )}
+                      {prefs.dockEnabled && (() => {
+                        const visibleDock = prefs.homeItems
+                          .filter((i) => i.isDock && i.id !== (hoverDrag?.active ? hoverDrag.item.id : undefined))
+                          .sort((a, b) => a.col - b.col);
+                        const dockTargetIdx =
+                          hoverDrag?.active && hoverDrag.target?.kind === 'dock'
+                            ? hoverDrag.target.insertIndex
+                            : null;
+                        const dockSlots: Array<{ kind: 'item'; item: HomeGridItem } | { kind: 'gap' }> =
+                          visibleDock.map((item) => ({ kind: 'item', item }));
+                        if (dockTargetIdx !== null) {
+                          dockSlots.splice(Math.min(dockTargetIdx, dockSlots.length), 0, { kind: 'gap' });
+                        }
+                        const showDockChrome = !prefs.invisibleDock || dockTargetIdx !== null;
+                        const dockRadius = getCardRadiusPx(prefs.iconShape, 64);
+                        return (
+                          <div
+                            ref={dockRef}
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              setEmptyMenuOpen(true);
+                            }}
+                            className={`flex items-center justify-center px-1.5 py-2 transition-all ${
+                              showDockChrome ? 'backdrop-blur-md' : 'bg-transparent border border-transparent'
+                            }`}
+                            style={{
+                              borderRadius: dockRadius,
+                              ...(showDockChrome
+                                ? {
+                                    backgroundColor: '#151517',
+                                    border: '1px solid rgba(255,255,255,0.28)',
+                                  }
+                                : {}),
+                            }}
+                          >
+                            {dockSlots.length === 0 ? (
+                              <div className="h-11 flex items-center justify-center text-[10px] text-white/45 px-4">
+                                {hoverDrag?.active ? 'Drop onto Dock' : 'Symmetrical Dock'}
                               </div>
-                            );
-                          })}
-                        </div>
-                      )}
+                            ) : (
+                              dockSlots.map((slot, idx) =>
+                                slot.kind === 'gap' ? (
+                                  <div
+                                    key={`dock-gap-${idx}`}
+                                    style={{ width: `${100 / prefs.homeCols}%` }}
+                                    className="h-11 flex items-center justify-center shrink-0"
+                                  >
+                                    <div
+                                      className="border border-dashed"
+                                      style={{
+                                        width: dockIconPx,
+                                        height: dockIconPx,
+                                        borderRadius: dockIconRadiusPx,
+                                        backgroundColor: `${accentHex}24`,
+                                        borderColor: accentHex,
+                                      }}
+                                    />
+                                  </div>
+                                ) : (
+                                  <div
+                                    key={slot.item.id}
+                                    onPointerDown={(e) => startHomeOrDockHoverPress(e, slot.item)}
+                                    onClick={() => {
+                                      if (suppressNextClickRef.current) return;
+                                      setLaunchToast(`Opened ${slot.item.label}`);
+                                    }}
+                                    onContextMenu={(e) => {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      setContextHomeItem(slot.item);
+                                    }}
+                                    style={{ width: `${100 / prefs.homeCols}%` }}
+                                    className="h-11 flex items-center justify-center cursor-grab active:cursor-grabbing touch-none shrink-0 transition-transform"
+                                  >
+                                    <div className="relative">
+                                      <AppIconTile
+                                        packageName={slot.item.packageName}
+                                        monogram={slot.item.iconKey}
+                                        accentHex={slot.item.customTint || '#3B82F6'}
+                                        shapeClass={shapeClass}
+                                        sizePx={dockIconPx}
+                                        borderRadiusPx={dockIconRadiusPx}
+                                        customIconUrl={slot.item.customIconUrl}
+                                      />
+                                      {prefs.notificationBadgesEnabled &&
+                                        slot.item.packageName === 'com.google.android.apps.messaging' && (
+                                          <span
+                                            className="absolute -top-0.5 -right-0.5 w-3 h-3 rounded-full border border-black"
+                                            style={{ backgroundColor: accentHex }}
+                                          />
+                                        )}
+                                    </div>
+                                  </div>
+                                )
+                              )
+                            )}
+                          </div>
+                        );
+                      })()}
                   </div>
                 </div>
 
@@ -970,12 +1387,16 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                           <button
                             key={`sug-${app.packageName}`}
                             type="button"
-                            onClick={() => launchApp(app)}
+                            onPointerDown={(e) => startDrawerAppHoverPress(e, app)}
+                            onClick={() => {
+                              if (suppressNextClickRef.current) return;
+                              launchApp(app);
+                            }}
                             onContextMenu={(e) => {
                               e.preventDefault();
                               setContextApp(app);
                             }}
-                            className="flex flex-col items-center gap-1 py-1.5 rounded-xl hover:bg-white/10 active:scale-95 transition-all"
+                            className="flex flex-col items-center gap-1 py-1.5 rounded-xl hover:bg-white/10 active:scale-95 transition-all touch-none"
                           >
                             <AppIconTile
                               packageName={app.packageName}
@@ -1008,13 +1429,17 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                                 <button
                                   key={app.packageName}
                                   type="button"
-                                  onClick={() => launchApp(app)}
+                                  onPointerDown={(e) => startDrawerAppHoverPress(e, app)}
+                                  onClick={() => {
+                                    if (suppressNextClickRef.current) return;
+                                    launchApp(app);
+                                  }}
                                   onContextMenu={(e) => {
                                     e.preventDefault();
                                     setContextApp(app);
                                   }}
-                                  title="Right-click for app actions"
-                                  className="flex flex-col items-center gap-1 py-1.5 rounded-xl hover:bg-white/10 active:scale-95 transition-all"
+                                  title="Hold & drag to hover onto empty Home spot"
+                                  className="flex flex-col items-center gap-1 py-1.5 rounded-xl hover:bg-white/10 active:scale-95 transition-all touch-none"
                                 >
                                   <AppIconTile
                                     packageName={app.packageName}
@@ -1038,13 +1463,17 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                         <button
                           key={app.packageName}
                           type="button"
-                          onClick={() => launchApp(app)}
+                          onPointerDown={(e) => startDrawerAppHoverPress(e, app)}
+                          onClick={() => {
+                            if (suppressNextClickRef.current) return;
+                            launchApp(app);
+                          }}
                           onContextMenu={(e) => {
                             e.preventDefault();
                             setContextApp(app);
                           }}
-                          title="Right-click for app actions"
-                          className="flex flex-col items-center gap-1 py-1.5 rounded-xl hover:bg-white/10 active:scale-95 transition-all"
+                          title="Hold & drag to hover onto empty Home spot"
+                          className="flex flex-col items-center gap-1 py-1.5 rounded-xl hover:bg-white/10 active:scale-95 transition-all touch-none"
                         >
                           <AppIconTile
                             packageName={app.packageName}
@@ -1075,7 +1504,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                   </div>
                 </div>
 
-                {/* Drawer App Long-Press Bottom Sheet (Clean: no com. package, no Share/Hide/Private/Force Stop) */}
+                {/* Drawer App Long-Press Bottom Sheet (Hover onto empty space guidance + Pin shortcut) */}
                 {contextApp && (
                   <div
                     onClick={() => setContextApp(null)}
@@ -1095,19 +1524,10 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                           sizeClass="w-14 h-14"
                         />
                         <p className="text-sm font-bold text-white mt-2">{contextApp.label}</p>
+                        <p className="text-[11px] text-neutral-400 mt-1">
+                          Hold and drag the icon to hover it onto any empty Home or Dock spot.
+                        </p>
                       </div>
-
-                      <button
-                        type="button"
-                        onClick={() => addAppToHomeTopLeft(contextApp)}
-                        className="w-full py-2.5 rounded-full text-xs font-bold flex items-center justify-center gap-2"
-                        style={{ backgroundColor: accentHex, color: accentBtnText }}
-                      >
-                        <PlusSquare className="w-3.5 h-3.5" />
-                        {prefs.homeItems.some((i) => i.type === 'app' && i.packageName === contextApp.packageName)
-                          ? 'Remove from Home screen'
-                          : 'Add to Home screen'}
-                      </button>
 
                       <button
                         type="button"
@@ -1126,7 +1546,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                   </div>
                 )}
 
-                {/* Home Item Long-Press Bottom Sheet (Resize -W/+W/-H/+H, Move, Remove) */}
+                {/* Home Item Long-Press Bottom Sheet (App Size 85%–200%, Edit Icon, Remove) */}
                 {contextHomeItem && (
                   <div
                     onClick={() => setContextHomeItem(null)}
@@ -1143,72 +1563,126 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                           monogram={contextHomeItem.iconKey}
                           accentHex={contextHomeItem.customTint || '#3B82F6'}
                           shapeClass={shapeClass}
-                          sizeClass="w-14 h-14"
+                          sizePx={56}
+                          borderRadiusPx={getIconRadiusPx(prefs.iconShape, 56)}
+                          customIconUrl={contextHomeItem.customIconUrl}
                         />
                         <p className="text-sm font-bold text-white mt-2">{contextHomeItem.label}</p>
                         <p className="text-[11px] text-neutral-400">
-                          Row {contextHomeItem.row + 1}, Col {contextHomeItem.col + 1} · {contextHomeItem.colSpan || 1}×{contextHomeItem.rowSpan || 1}
+                          {contextHomeItem.isDock
+                            ? 'Dock · Hover icon onto any empty spot'
+                            : `${contextHomeItem.colSpan || 1}×${contextHomeItem.rowSpan || 1} · Hover icon onto any empty spot`}
                         </p>
                       </div>
 
-                      {!contextHomeItem.isDock && (
-                        <div className="flex items-center justify-center gap-1.5 pt-1">
+                      <div className="rounded-2xl bg-white/[0.05] px-3.5 py-2.5 space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="font-semibold text-white">App Size</span>
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold tabular-nums" style={{ color: accentHex }}>
+                              {clampedAppSize}%
+                            </span>
+                            {clampedAppSize !== 100 && (
+                              <button
+                                type="button"
+                                onClick={() => setPrefs((p) => ({ ...p, appSizePercent: 100 }))}
+                                className="px-2 py-0.5 rounded-full bg-white/10 text-[10px] text-white"
+                              >
+                                Reset
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        <input
+                          type="range"
+                          min={85}
+                          max={200}
+                          step={1}
+                          value={clampedAppSize}
+                          onChange={(e) =>
+                            setPrefs((p) => ({ ...p, appSizePercent: Number(e.target.value) }))
+                          }
+                          className="w-full accent-white"
+                          aria-label="App Size percentage"
+                        />
+                        <div className="flex justify-between text-[9px] text-neutral-500 tabular-nums">
+                          <span>85%</span>
+                          <span>100%</span>
+                          <span>200%</span>
+                        </div>
+                      </div>
+
+                      {contextHomeItem.type !== 'widget' && (
+                        <div className="flex gap-2">
+                          <input
+                            ref={iconFileInputRef}
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              if (!file || !contextHomeItem) return;
+                              const reader = new FileReader();
+                              reader.onload = () => {
+                                const dataUrl = typeof reader.result === 'string' ? reader.result : undefined;
+                                if (!dataUrl) return;
+                                const targetId = contextHomeItem.id;
+                                setPrefs((prev) => ({
+                                  ...prev,
+                                  homeItems: prev.homeItems.map((it) =>
+                                    it.id === targetId ? { ...it, customIconUrl: dataUrl } : it
+                                  ),
+                                }));
+                                setContextHomeItem((prev) =>
+                                  prev ? { ...prev, customIconUrl: dataUrl } : prev
+                                );
+                                setLaunchToast('Updated icon via Picker');
+                              };
+                              reader.readAsDataURL(file);
+                              e.target.value = '';
+                            }}
+                          />
                           <button
                             type="button"
-                            onClick={() => resizeHomeItem(contextHomeItem.id, (contextHomeItem.colSpan || 1) - 1, contextHomeItem.rowSpan || 1)}
-                            className="px-2.5 py-1 rounded-lg bg-[#272732] text-[11px] font-semibold text-white hover:bg-[#32323f]"
+                            onClick={() => iconFileInputRef.current?.click()}
+                            className="flex-1 py-2.5 rounded-full bg-[#272730] text-xs font-semibold text-white flex items-center justify-center gap-1.5"
                           >
-                            -W
+                            <ImageIcon className="w-3.5 h-3.5" />
+                            Edit icon
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => resizeHomeItem(contextHomeItem.id, (contextHomeItem.colSpan || 1) + 1, contextHomeItem.rowSpan || 1)}
-                            className="px-2.5 py-1 rounded-lg bg-[#272732] text-[11px] font-semibold text-white hover:bg-[#32323f]"
-                          >
-                            +W
-                          </button>
-                          <span className="px-1.5 text-[11px] font-medium text-neutral-400 tabular-nums">
-                            {contextHomeItem.colSpan || 1}×{contextHomeItem.rowSpan || 1}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => resizeHomeItem(contextHomeItem.id, contextHomeItem.colSpan || 1, (contextHomeItem.rowSpan || 1) - 1)}
-                            className="px-2.5 py-1 rounded-lg bg-[#272732] text-[11px] font-semibold text-white hover:bg-[#32323f]"
-                          >
-                            -H
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => resizeHomeItem(contextHomeItem.id, contextHomeItem.colSpan || 1, (contextHomeItem.rowSpan || 1) + 1)}
-                            className="px-2.5 py-1 rounded-lg bg-[#272732] text-[11px] font-semibold text-white hover:bg-[#32323f]"
-                          >
-                            +H
-                          </button>
+                          {contextHomeItem.customIconUrl && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const targetId = contextHomeItem.id;
+                                setPrefs((prev) => ({
+                                  ...prev,
+                                  homeItems: prev.homeItems.map((it) =>
+                                    it.id === targetId ? { ...it, customIconUrl: undefined } : it
+                                  ),
+                                }));
+                                setContextHomeItem((prev) =>
+                                  prev ? { ...prev, customIconUrl: undefined } : prev
+                                );
+                                setLaunchToast('Restored default icon');
+                              }}
+                              className="px-4 py-2.5 rounded-full bg-[#272730] text-xs font-semibold text-neutral-300 flex items-center justify-center gap-1.5"
+                            >
+                              <RefreshCw className="w-3.5 h-3.5" />
+                              Reset
+                            </button>
+                          )}
                         </div>
                       )}
 
-                      <div className="flex gap-2 pt-1">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setMovingHomeItem(contextHomeItem);
-                            setContextHomeItem(null);
-                          }}
-                          className="flex-1 py-2.5 rounded-full text-xs font-bold flex items-center justify-center gap-1.5"
-                          style={{ backgroundColor: accentHex, color: accentBtnText }}
-                        >
-                          <Move className="w-3.5 h-3.5" />
-                          Move
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => removeHomeItem(contextHomeItem.id)}
-                          className="flex-1 py-2.5 rounded-full bg-[#272730] text-xs font-semibold text-white flex items-center justify-center gap-1.5"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          Remove
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => removeHomeItem(contextHomeItem.id)}
+                        className="w-full py-2.5 rounded-full bg-[#272730] text-xs font-semibold text-white flex items-center justify-center gap-1.5"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Remove
+                      </button>
                     </div>
                   </div>
                 )}
@@ -1289,7 +1763,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                   </div>
                 )}
 
-                {/* Dynamic PinActivity Confirmation Bottom Sheet (Exact Requested Size + -W/+W/-H/+H) */}
+                {/* Dynamic PinActivity Confirmation Bottom Sheet (Strictly follows directed size, no resize overrides) */}
                 {pendingPinRequest && (
                   <div
                     onClick={() => setPendingPinRequest(null)}
@@ -1305,69 +1779,52 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                       <div className="w-9 h-1 rounded-full bg-white/20 mb-4" />
                       <h4 className="text-lg font-bold text-white">Fluix</h4>
                       <p className="text-[11px] text-neutral-400 mt-1 max-w-[240px]">
-                        Adds to the top-leftmost available spot on your Home screen. Touch &amp; hold anytime to move or resize.
+                        Follows the exact grid size directed by the shortcut app. Hold &amp; hover anytime to place on any empty spot.
                       </p>
 
                       <div className="my-4 flex items-center justify-center">
-                        {pinReqCols > 1 || pinReqRows > 1 ? (
-                          <div
-                            className="rounded-[18px] flex flex-col items-center justify-center shadow-lg border border-white/20 transition-all"
-                            style={{
-                              width: Math.min(180, pinReqCols * 52),
-                              height: Math.min(150, pinReqRows * 52),
-                              backgroundColor: pendingPinRequest.customTint || '#3B82F6',
-                            }}
-                          >
-                            {renderAppGlyph(pendingPinRequest.packageName, pendingPinRequest.iconKey)}
-                            <span className="mt-1 text-[10px] font-semibold text-white/95">
-                              {pinReqCols}×{pinReqRows}
-                            </span>
-                          </div>
-                        ) : (
+                        {pinReqCols > 1 || pinReqRows > 1 ? (() => {
+                          const w = Math.min(200, pinReqCols * 48);
+                          const h = Math.min(160, pinReqRows * 48);
+                          const minSide = Math.min(w, h);
+                          return (
+                            <div
+                              className="flex flex-col items-center justify-center shadow-lg transition-all"
+                              style={{
+                                width: w,
+                                height: h,
+                                borderRadius: getCardRadiusPx(prefs.iconShape, minSide),
+                                backgroundColor: '#151517',
+                                border: `${Math.max(1, Number((minSide * 0.012).toFixed(2)))}px solid rgba(255,255,255,0.28)`,
+                              }}
+                            >
+                              <div
+                                className="w-8 h-8 rounded-lg flex items-center justify-center"
+                                style={{ backgroundColor: pendingPinRequest.customTint || '#3B82F6' }}
+                              >
+                                {renderAppGlyph(pendingPinRequest.packageName, pendingPinRequest.iconKey, 18)}
+                              </div>
+                              <span className="mt-1.5 text-[11px] font-semibold text-white/95">
+                                {pinReqCols}×{pinReqRows}
+                              </span>
+                            </div>
+                          );
+                        })() : (
                           <AppIconTile
                             packageName={pendingPinRequest.packageName}
                             monogram={pendingPinRequest.iconKey}
                             accentHex={pendingPinRequest.customTint || '#3B82F6'}
                             shapeClass={shapeClass}
-                            sizeClass="w-16 h-16"
+                            sizePx={homeIconPx}
+                            borderRadiusPx={homeIconRadiusPx}
                           />
                         )}
                       </div>
 
                       <p className="text-sm font-semibold text-white">{pendingPinRequest.shortcutId}</p>
-                      <div className="flex items-center justify-center gap-1.5 mt-2 mb-4">
-                        <button
-                          type="button"
-                          onClick={() => setPinReqCols((c) => Math.max(1, c - 1))}
-                          className="px-2 py-1 rounded-lg bg-[#272732] text-[10px] font-semibold text-white"
-                        >
-                          -W
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setPinReqCols((c) => Math.min(prefs.homeCols, c + 1))}
-                          className="px-2 py-1 rounded-lg bg-[#272732] text-[10px] font-semibold text-white"
-                        >
-                          +W
-                        </button>
-                        <span className="text-[11px] text-neutral-400 px-1 tabular-nums">
-                          {pinReqCols} × {pinReqRows}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setPinReqRows((r) => Math.max(1, r - 1))}
-                          className="px-2 py-1 rounded-lg bg-[#272732] text-[10px] font-semibold text-white"
-                        >
-                          -H
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setPinReqRows((r) => Math.min(prefs.homeRows, r + 1))}
-                          className="px-2 py-1 rounded-lg bg-[#272732] text-[10px] font-semibold text-white"
-                        >
-                          +H
-                        </button>
-                      </div>
+                      <span className="mt-1.5 mb-4 px-3 py-1 rounded-full bg-white/10 text-[11px] font-medium text-neutral-300 tabular-nums">
+                        Directed size · {pinReqCols} × {pinReqRows}
+                      </span>
 
                       <div className="w-full flex gap-2.5">
                         <button
@@ -1383,12 +1840,78 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                           className="flex-[1.5] py-3 rounded-full text-xs font-bold"
                           style={{ backgroundColor: accentHex, color: accentBtnText }}
                         >
-                          Add to Home screen
+                          Confirm
                         </button>
                       </div>
                     </div>
                   </div>
                 )}
+
+                {/* Floating Hover Drag Preview Overlay */}
+                {hoverDrag?.active && phoneScreenRef.current && (() => {
+                  const screenRect = phoneScreenRef.current.getBoundingClientRect();
+                  const left = hoverDrag.clientX - screenRect.left;
+                  const top = hoverDrag.clientY - screenRect.top;
+                  const cs = hoverDrag.item.colSpan || 1;
+                  const rs = hoverDrag.item.rowSpan || 1;
+                  const isMulti = cs > 1 || rs > 1;
+                  return (
+                    <div
+                      className="pointer-events-none absolute z-50"
+                      style={{
+                        left,
+                        top,
+                        transform: 'translate(-50%, -50%) scale(1.12)',
+                      }}
+                    >
+                      {isMulti ? (() => {
+                        const w = Math.min(200, cs * homeCellPx);
+                        const h = Math.min(180, rs * homeCellPx);
+                        const minSide = Math.min(w, h);
+                        return (
+                          <div
+                            className="flex flex-col items-center justify-center shadow-2xl"
+                            style={{
+                              width: w,
+                              height: h,
+                              borderRadius: getCardRadiusPx(prefs.iconShape, minSide),
+                              backgroundColor: '#151517',
+                              border: `${Math.max(1, Number((minSide * 0.012).toFixed(2)))}px solid rgba(255,255,255,0.28)`,
+                            }}
+                          >
+                            <div
+                              className="w-8 h-8 rounded-lg flex items-center justify-center"
+                              style={{ backgroundColor: hoverDrag.item.customTint || '#3B82F6' }}
+                            >
+                              {renderAppGlyph(hoverDrag.item.packageName, hoverDrag.item.iconKey, 18)}
+                            </div>
+                            <span className="mt-1.5 text-[11px] font-semibold text-white">
+                              {hoverDrag.item.label} ({cs}×{rs})
+                            </span>
+                          </div>
+                        );
+                      })() : (
+                        <div className="flex flex-col items-center drop-shadow-2xl">
+                          <AppIconTile
+                            packageName={hoverDrag.item.packageName}
+                            monogram={hoverDrag.item.iconKey}
+                            accentHex={hoverDrag.item.customTint || '#3B82F6'}
+                            shapeClass={shapeClass}
+                            sizePx={homeIconPx}
+                            borderRadiusPx={homeIconRadiusPx}
+                            customIconUrl={hoverDrag.item.customIconUrl}
+                          />
+                          <span
+                            className="mt-[2px] mb-[4px] text-[11px] leading-none tracking-[-0.02em] font-medium text-white"
+                            style={{ textShadow: '0 1px 3px rgba(0,0,0,0.9)' }}
+                          >
+                            {hoverDrag.item.label}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             )}
 
@@ -1704,6 +2227,54 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                           >
                             {prefs.dockEnabled ? 'On' : 'Off'}
                           </button>
+                        </div>
+                        {prefs.dockEnabled && (
+                          <div className="flex items-center justify-between">
+                            <div>
+                              <span className="text-[11px] text-neutral-200 block">Invisible Dock</span>
+                              <span className="text-[9px] text-neutral-400 block">Removes outline &amp; background</span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setPrefs((p) => ({ ...p, invisibleDock: !p.invisibleDock }))}
+                              className={`px-2 py-0.5 rounded-md text-[11px] font-medium ${
+                                prefs.invisibleDock ? 'bg-white text-black' : 'bg-neutral-800 text-neutral-400'
+                              }`}
+                            >
+                              {prefs.invisibleDock ? 'On' : 'Off'}
+                            </button>
+                          </div>
+                        )}
+                        <div className="pt-1 border-t border-white/10 space-y-1">
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="text-neutral-200">App Size</span>
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-semibold tabular-nums" style={{ color: accentHex }}>
+                                {clampedAppSize}%
+                              </span>
+                              {clampedAppSize !== 100 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setPrefs((p) => ({ ...p, appSizePercent: 100 }))}
+                                  className="px-1.5 py-0.5 rounded bg-white/10 text-[9px] text-white"
+                                >
+                                  Reset
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          <input
+                            type="range"
+                            min={85}
+                            max={200}
+                            step={1}
+                            value={clampedAppSize}
+                            onChange={(e) =>
+                              setPrefs((p) => ({ ...p, appSizePercent: Number(e.target.value) }))
+                            }
+                            className="w-full accent-white"
+                            aria-label="Settings App Size"
+                          />
                         </div>
                         <div className="flex items-center justify-between">
                           <span className="text-[11px] text-neutral-200">Notification Dots</span>
@@ -2504,7 +3075,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                 Device Environment &amp; State
               </h2>
               <p className="text-sm text-neutral-500">
-                Test the 5×6 top-left Home grid, 5-col drawer, and dynamic Glyph / icon-changer PinActivity confirmation sheet.
+                Test hover-and-place onto empty Home spots, symmetrical &amp; invisible Dock, 85–200% App Size, and exact icon-changer PinActivity sizes.
               </p>
             </div>
             <button
@@ -2589,32 +3160,35 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                 Test PinActivity Confirmation Sheet
               </p>
               <p className="text-xs text-neutral-500">
-                Test exact 1×1 or 2×2 requested grid size and resize controls (-W/+W/-H/+H).
+                Follows the exact 1×1, 2×1, 2×2, 4×1, 4×2, or 2×4 span directed by the external widget/shortcut maker with 0dp host padding.
               </p>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  setScreen('home');
-                  setDrawerOpen(false);
-                  simulateExternalPinRequest(apps[Math.floor(Math.random() * 6)], 1, 1);
-                }}
-                className="px-3.5 py-2 rounded-xl bg-neutral-950 text-white text-xs font-medium hover:bg-neutral-800 transition-colors whitespace-nowrap"
-              >
-                Send 1×1 Pin
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setScreen('home');
-                  setDrawerOpen(false);
-                  simulateExternalPinRequest(apps[Math.floor(Math.random() * 6)], 2, 2);
-                }}
-                className="px-3.5 py-2 rounded-xl bg-neutral-100 border border-neutral-300 text-neutral-900 text-xs font-medium hover:bg-neutral-200 transition-colors whitespace-nowrap"
-              >
-                Send 2×2 Pin
-              </button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {([
+                [1, 1],
+                [2, 1],
+                [2, 2],
+                [4, 1],
+                [4, 2],
+                [2, 4],
+              ] as const).map(([c, r], idx) => (
+                <button
+                  key={`${c}x${r}`}
+                  type="button"
+                  onClick={() => {
+                    setScreen('home');
+                    setDrawerOpen(false);
+                    simulateExternalPinRequest(apps[Math.floor(Math.random() * 6)], c, r);
+                  }}
+                  className={
+                    idx === 0
+                      ? 'px-3 py-2 rounded-xl bg-neutral-950 text-white text-xs font-medium hover:bg-neutral-800 transition-colors whitespace-nowrap'
+                      : 'px-3 py-2 rounded-xl bg-neutral-100 border border-neutral-300 text-neutral-900 text-xs font-medium hover:bg-neutral-200 transition-colors whitespace-nowrap'
+                  }
+                >
+                  Send {c}×{r} Pin
+                </button>
+              ))}
             </div>
           </div>
         </div>
@@ -2649,16 +3223,15 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
               </span>
             </div>
             <div className="p-3 rounded-xl bg-neutral-50 border border-neutral-200/80">
-              <span className="text-neutral-500 block">Pinning</span>
-              <span className="font-medium text-neutral-900 flex items-center gap-1 mt-0.5">
-                <Pin className="w-3.5 h-3.5 text-neutral-700" />
-                {prefs.shortcutPinningEnabled ? 'Enabled' : 'Disabled'}
+              <span className="text-neutral-500 block">App Size</span>
+              <span className="font-medium text-neutral-900 tabular-nums mt-0.5 block">
+                {clampedAppSize}%
               </span>
             </div>
             <div className="p-3 rounded-xl bg-neutral-50 border border-neutral-200/80">
-              <span className="text-neutral-500 block">Home Pages</span>
-              <span className="font-medium text-neutral-900 tabular-nums mt-0.5 block">
-                {prefs.homePageCount} {prefs.homePageCount === 1 ? 'page' : 'pages'}
+              <span className="text-neutral-500 block">Invisible Dock</span>
+              <span className="font-medium text-neutral-900 mt-0.5 block">
+                {prefs.invisibleDock ? 'On' : 'Off'}
               </span>
             </div>
             <div className="p-3 rounded-xl bg-neutral-50 border border-neutral-200/80">
@@ -2673,6 +3246,8 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
             {JSON.stringify(
               {
                 shortcutPinningEnabled: prefs.shortcutPinningEnabled,
+                appSizePercent: clampedAppSize,
+                invisibleDock: prefs.invisibleDock,
                 animStyle: prefs.animStyle,
                 animIntensity: prefs.animIntensity,
                 lightweightMode: prefs.lightweightMode,
@@ -2688,6 +3263,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                   col: i.col,
                   colSpan: i.colSpan,
                   rowSpan: i.rowSpan,
+                  isDock: i.isDock,
                 })),
               },
               null,

@@ -157,7 +157,7 @@ export const ANDROID_REPO_FILES: RepoFile[] = [
     path: 'app/src/main/java/com/fluix/launcher/Prefs.kt',
     language: 'kotlin',
     category: 'kotlin',
-    summary: 'SharedPreferences wrapper, 5x6 top-left HomeItem grid, shortcutPinningEnabled, usage counts, JSON backup',
+    summary: 'SharedPreferences wrapper, 4x6 square top-left HomeItem grid, shortcutPinningEnabled, usage counts, JSON backup',
     content: prefsKt,
   },
   {

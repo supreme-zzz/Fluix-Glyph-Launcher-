@@ -43,10 +43,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -93,17 +91,29 @@ private fun readSpanFromBundles(
     persistable: PersistableBundle?,
     vararg keys: String
 ): Int? {
+    val nestedBundle = bundle?.getBundle(AppWidgetManager.EXTRA_APPWIDGET_OPTIONS)
+    val bundlesToCheck = listOfNotNull(nestedBundle, bundle)
     for (k in keys) {
-        if (bundle != null) {
-            val iv = bundle.getInt(k, 0)
+        for (b in bundlesToCheck) {
+            val iv = b.getInt(k, 0)
             if (iv > 0) return iv
-            val sv = bundle.getString(k)?.trim()?.toIntOrNull()
-            if (sv != null && sv > 0) return sv
+            @Suppress("DEPRECATION")
+            val raw = b.get(k)
+            when (raw) {
+                is Number -> {
+                    val n = kotlin.math.round(raw.toDouble()).toInt()
+                    if (n > 0) return n
+                }
+                is String -> {
+                    val n = raw.trim().toFloatOrNull()?.let { kotlin.math.round(it).toInt() }
+                    if (n != null && n > 0) return n
+                }
+            }
         }
         if (persistable != null) {
             val piv = persistable.getInt(k, 0)
             if (piv > 0) return piv
-            val psv = persistable.getString(k, null)?.trim()?.toIntOrNull()
+            val psv = persistable.getString(k, null)?.trim()?.toFloatOrNull()?.let { kotlin.math.round(it).toInt() }
             if (psv != null && psv > 0) return psv
         }
     }
@@ -181,7 +191,6 @@ class PinActivity : ComponentActivity() {
 
                     val directShortcutDrawable = runCatching { launcherApps?.getShortcutIconDrawable(info, dpi) }.getOrNull()
                         ?: runCatching { launcherApps?.getShortcutIconDrawable(info, 0) }.getOrNull()
-                        ?: runCatching { launcherApps?.getShortcutBadgedIconDrawable(info, dpi) }.getOrNull()
 
                     val previewDrawable = directShortcutDrawable
                         ?: runCatching { targetIntent?.component?.let { packageManager.getActivityIcon(it) } }.getOrNull()
@@ -194,12 +203,12 @@ class PinActivity : ComponentActivity() {
                     val scCols = (readSpanFromBundles(
                         scExtras,
                         info.extras,
-                        "spanX", "colSpan", "w", "-w", "cols", "width_cells", "targetCellWidth"
+                        "spanX", "colSpan", "w", "-w", "cols", "width_cells", "targetCellWidth", "width", "cellWidth", "columns", "gridWidth"
                     ) ?: 1).coerceIn(1, prefs.homeCols)
                     val scRows = (readSpanFromBundles(
                         scExtras,
                         info.extras,
-                        "spanY", "rowSpan", "h", "-h", "rows", "height_cells", "targetCellHeight"
+                        "spanY", "rowSpan", "h", "-h", "rows", "height_cells", "targetCellHeight", "height", "cellHeight", "gridHeight"
                     ) ?: 1).coerceIn(1, prefs.homeRows)
 
                     showDynamicConfirmation(
@@ -235,7 +244,6 @@ class PinActivity : ComponentActivity() {
                                     if (directShortcutDrawable == null || finalBmp == null) {
                                         val freshDrawable = runCatching { launcherApps?.getShortcutIconDrawable(freshInfo, dpi) }.getOrNull()
                                             ?: runCatching { launcherApps?.getShortcutIconDrawable(freshInfo, 0) }.getOrNull()
-                                            ?: runCatching { launcherApps?.getShortcutBadgedIconDrawable(freshInfo, dpi) }.getOrNull()
                                         val freshBmp = runCatching {
                                             freshDrawable?.let { drawableToSoftwareBitmap(it, 512) }
                                         }.getOrNull()
@@ -329,10 +337,14 @@ class PinActivity : ComponentActivity() {
 
                             val awm = AppWidgetManager.getInstance(this)
                             val dm = resources.displayMetrics
-                            val cellWdp = (((dm.widthPixels / dm.density) - 20f) / prefs.homeCols).coerceAtLeast(60f)
-                            val cellHdp = (((dm.heightPixels / dm.density) * 0.72f) / prefs.homeRows).coerceAtLeast(64f)
-                            val minW = (chosenCols * cellWdp).toInt().coerceAtLeast(60)
-                            val minH = (chosenRows * cellHdp).toInt().coerceAtLeast(64)
+                            val cellDp = computeSquareCellSizeDp(
+                                screenWdp = dm.widthPixels / dm.density,
+                                availHdp = (dm.heightPixels / dm.density) * 0.72f,
+                                cols = prefs.homeCols,
+                                rows = prefs.homeRows
+                            )
+                            val minW = kotlin.math.round(chosenCols * cellDp).toInt().coerceAtLeast(48)
+                            val minH = kotlin.math.round(chosenRows * cellDp).toInt().coerceAtLeast(48)
                             val sizeBundle = Bundle().apply {
                                 putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, minW)
                                 putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, minH)
@@ -442,12 +454,12 @@ class PinActivity : ComponentActivity() {
             val legCols = (readSpanFromBundles(
                 intent.extras,
                 null,
-                "spanX", "colSpan", "w", "-w", "cols", "width_cells", "targetCellWidth"
+                "spanX", "colSpan", "w", "-w", "cols", "width_cells", "targetCellWidth", "width", "cellWidth", "columns", "gridWidth"
             ) ?: 1).coerceIn(1, prefs.homeCols)
             val legRows = (readSpanFromBundles(
                 intent.extras,
                 null,
-                "spanY", "rowSpan", "h", "-h", "rows", "height_cells", "targetCellHeight"
+                "spanY", "rowSpan", "h", "-h", "rows", "height_cells", "targetCellHeight", "height", "cellHeight", "gridHeight"
             ) ?: 1).coerceIn(1, prefs.homeRows)
 
             showDynamicConfirmation(
@@ -492,6 +504,15 @@ class PinActivity : ComponentActivity() {
     }
 
     private fun finalizePinnedWidget(pending: PendingWidgetBindState) {
+        val sizeOpts = Bundle().apply {
+            putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, pending.options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH))
+            putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, pending.options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT))
+            putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, pending.options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH))
+            putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, pending.options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT))
+        }
+        runCatching {
+            AppWidgetManager.getInstance(this).updateAppWidgetOptions(pending.widgetId, sizeOpts)
+        }
         val iconPath = if (pending.previewBmp != null) {
             saveCustomIconBitmap(
                 this,
@@ -562,8 +583,8 @@ private fun PinConfirmationSheet(
 ) {
     val scope = rememberCoroutineScope()
     val anim = remember { Animatable(0f) }
-    var colSpan by remember { mutableIntStateOf(preview.initialCols.coerceIn(1, prefs.homeCols)) }
-    var rowSpan by remember { mutableIntStateOf(preview.initialRows.coerceIn(1, prefs.homeRows)) }
+    val colSpan = preview.initialCols.coerceIn(1, prefs.homeCols)
+    val rowSpan = preview.initialRows.coerceIn(1, prefs.homeRows)
     val previewImage = remember(preview.icon, preview.isWidget, colSpan, rowSpan) {
         val raw = preview.icon ?: return@remember null
         val display = if (!preview.isWidget && colSpan == 1 && rowSpan == 1) {
@@ -634,7 +655,7 @@ private fun PinConfirmationSheet(
                 Text("Fluix", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Adds to the top-leftmost available spot on your Home screen. Touch & hold anytime to move or resize.",
+                    "Places onto the first open ${colSpan}×${rowSpan} spot on your Home grid. Touch & hold anytime to hover and place.",
                     color = Color(0xFF9A9AA6),
                     fontSize = 13.sp,
                     lineHeight = 18.sp,
@@ -642,14 +663,18 @@ private fun PinConfirmationSheet(
                 )
                 Spacer(Modifier.height(20.dp))
 
-                val previewW = (64 * colSpan).coerceIn(64, 168).dp
-                val previewH = (64 * rowSpan).coerceIn(64, 152).dp
-                val previewClip = if (colSpan > 1 || rowSpan > 1) RoundedCornerShape(18.dp) else shape
+                val previewW = if (colSpan > 1 || rowSpan > 1) (58 * colSpan).coerceIn(64, 184).dp else 58.dp
+                val previewH = if (colSpan > 1 || rowSpan > 1) (58 * rowSpan).coerceIn(64, 160).dp else 58.dp
+                val previewClip = if (colSpan > 1 || rowSpan > 1) {
+                    cardShapeForStyle(prefs.iconShape, minOf(previewW.value, previewH.value))
+                } else {
+                    shapeForIcon(prefs.iconShape, 58.dp)
+                }
                 Box(
                     modifier = Modifier
                         .size(width = previewW, height = previewH)
                         .clip(previewClip)
-                        .background(Color(0xFF22222A)),
+                        .background(FluixCardPalette.Matte),
                     contentAlignment = Alignment.Center
                 ) {
                     val rv = preview.remoteViews
@@ -657,6 +682,7 @@ private fun PinConfirmationSheet(
                         AndroidView(
                             factory = { ctx ->
                                 FrameLayout(ctx).apply {
+                                    setPadding(0, 0, 0, 0)
                                     runCatching {
                                         addView(rv.apply(ctx, this))
                                     }
@@ -668,7 +694,7 @@ private fun PinConfirmationSheet(
                         Image(
                             bitmap = previewImage,
                             contentDescription = preview.title,
-                            contentScale = ContentScale.Crop,
+                            contentScale = if (colSpan > 1 || rowSpan > 1) ContentScale.Crop else ContentScale.Fit,
                             filterQuality = FilterQuality.High,
                             colorFilter = null,
                             modifier = Modifier
@@ -688,19 +714,13 @@ private fun PinConfirmationSheet(
                     fontWeight = FontWeight.SemiBold,
                     textAlign = TextAlign.Center
                 )
-                Spacer(Modifier.height(6.dp))
-
-                // Quick grid size adjust (-w w -h h) matching exact Home placement
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    PinSizeAdjustChip("-W") { colSpan = (colSpan - 1).coerceAtLeast(1) }
-                    PinSizeAdjustChip("+W") { colSpan = (colSpan + 1).coerceAtMost(prefs.homeCols) }
-                    Text("$colSpan × $rowSpan", color = Color(0xFF9A9AA6), fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                    PinSizeAdjustChip("-H") { rowSpan = (rowSpan - 1).coerceAtLeast(1) }
-                    PinSizeAdjustChip("+H") { rowSpan = (rowSpan + 1).coerceAtMost(prefs.homeRows) }
-                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Directed size: $colSpan × $rowSpan",
+                    color = Color(0xFF9A9AA6),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
+                )
 
                 Spacer(Modifier.height(22.dp))
                 Row(
@@ -727,25 +747,10 @@ private fun PinConfirmationSheet(
                         shape = RoundedCornerShape(999.dp),
                         modifier = Modifier.weight(1.45f).height(48.dp)
                     ) {
-                        Text("Add to Home screen", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text("Confirm", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }
                 }
             }
         }
     }
-}
-
-@Composable
-private fun PinSizeAdjustChip(label: String, onClick: () -> Unit) {
-    Text(
-        text = label,
-        color = Color.White,
-        fontSize = 11.sp,
-        fontWeight = FontWeight.SemiBold,
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(Color(0xFF272732))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 5.dp)
-    )
 }

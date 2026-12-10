@@ -3,13 +3,15 @@ import React from 'react';
 interface FourPointStarProps {
   className?: string;
   color?: string;
+  style?: React.CSSProperties;
 }
 
 export const FourPointStar: React.FC<FourPointStarProps> = ({
   className = 'w-5 h-5',
   color = 'currentColor',
+  style,
 }) => (
-  <svg viewBox="0 0 24 24" fill={color} className={className} aria-hidden="true">
+  <svg viewBox="0 0 24 24" fill={color} className={className} style={style} aria-hidden="true">
     <path d="M12 1L14.6 9.4L23 12L14.6 14.6L12 23L9.4 14.6L1 12L9.4 9.4Z" />
   </svg>
 );

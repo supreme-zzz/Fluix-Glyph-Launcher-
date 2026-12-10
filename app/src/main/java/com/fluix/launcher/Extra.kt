@@ -988,7 +988,9 @@ fun HomeLayoutAndGesturesSection(
     val context = LocalContext.current
     var cols by remember { mutableIntStateOf(prefs.homeCols) }
     var rows by remember { mutableIntStateOf(prefs.homeRows) }
+    var appSize by remember { mutableIntStateOf(prefs.appSizePercent) }
     var dock by remember { mutableStateOf(prefs.dockEnabled) }
+    var invisibleDock by remember { mutableStateOf(prefs.invisibleDock) }
     var badges by remember { mutableStateOf(prefs.notificationBadgesEnabled) }
     var contacts by remember { mutableStateOf(prefs.contactsSearchEnabled) }
     var swipeDown by remember { mutableStateOf(prefs.swipeDownAction) }
@@ -1041,6 +1043,56 @@ fun HomeLayoutAndGesturesSection(
             }
         }
 
+        Spacer(Modifier.height(14.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("App Size", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("${appSize}%", color = accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                if (appSize != 100) {
+                    Text(
+                        "Reset",
+                        color = Color(0xFFD4D4DC),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFF1E1E24))
+                            .clickable {
+                                appSize = 100
+                                prefs.appSizePercent = 100
+                                onChanged()
+                            }
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+        }
+        Slider(
+            value = appSize.toFloat(),
+            onValueChange = { next ->
+                val snapped = kotlin.math.round(next).toInt().coerceIn(85, 200)
+                appSize = snapped
+                prefs.appSizePercent = snapped
+                onChanged()
+            },
+            valueRange = 85f..200f,
+            colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent)
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text("85% · Smaller", color = Color(0xFF9A9AA6), fontSize = 10.sp)
+            Text("200% · Bigger", color = Color(0xFF9A9AA6), fontSize = 10.sp)
+        }
+
         Spacer(Modifier.height(12.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1049,13 +1101,32 @@ fun HomeLayoutAndGesturesSection(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text("Bottom Dock", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                Text("Persistent bottom row across Home pages", color = Color(0xFF9A9AA6), fontSize = 12.sp)
+                Text("Always symmetrical bottom bar across Home pages", color = Color(0xFF9A9AA6), fontSize = 12.sp)
             }
             Switch(checked = dock, onCheckedChange = {
                 dock = it
                 prefs.dockEnabled = it
                 onChanged()
             })
+        }
+
+        if (dock) {
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Invisible Dock", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Text("Hide dock outline and background completely", color = Color(0xFF9A9AA6), fontSize = 12.sp)
+                }
+                Switch(checked = invisibleDock, onCheckedChange = {
+                    invisibleDock = it
+                    prefs.invisibleDock = it
+                    onChanged()
+                })
+            }
         }
 
         Spacer(Modifier.height(10.dp))

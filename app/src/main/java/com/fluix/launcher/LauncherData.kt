@@ -24,7 +24,9 @@ import android.provider.Settings
 import android.widget.Toast
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
@@ -64,10 +66,37 @@ data class WidgetProviderEntry(
     val defaultRowSpan: Int
 )
 
-fun shapeForIcon(shape: IconShape): Shape = when (shape) {
+object FluixCardPalette {
+    val Matte = Color(0xFF151517)
+    val Oled = Color(0xFF000000)
+    val Chalk = Color(0xFFF4F4F6)
+    val DarkRim = Color(0x47FFFFFF)  // rgba(255,255,255,0.28)
+    val LightRim = Color(0x380B0B0C) // rgba(11,11,12,0.22)
+
+    fun rimWidthDp(minSideDp: Float): Dp = (minSideDp * 0.012f).coerceAtLeast(1f).dp
+}
+
+fun shapeForIcon(shape: IconShape, iconSizeDp: Dp = 58.dp): Shape = when (shape) {
     IconShape.CIRCLE -> CircleShape
-    IconShape.SQUIRCLE -> RoundedCornerShape(28)
-    IconShape.SQUARE -> RoundedCornerShape(6.dp)
+    IconShape.SQUIRCLE -> RoundedCornerShape(iconSizeDp * 0.24f)
+    IconShape.SQUARE -> RoundedCornerShape(iconSizeDp * 0.09f)
+}
+
+fun cardShapeForStyle(shape: IconShape, minSideDp: Float): Shape = when (shape) {
+    IconShape.CIRCLE -> RoundedCornerShape((minSideDp * 0.24f).dp)
+    IconShape.SQUIRCLE -> RoundedCornerShape((minSideDp * 0.16f).dp)
+    IconShape.SQUARE -> RoundedCornerShape((minSideDp * 0.06f).dp)
+}
+
+fun computeSquareCellSizeDp(
+    screenWdp: Float,
+    availHdp: Float,
+    cols: Int,
+    rows: Int
+): Float {
+    val wCell = (screenWdp - 32f) / cols.coerceAtLeast(1)
+    val hCell = (availHdp - 8f) / rows.coerceAtLeast(1)
+    return minOf(wCell, hCell).coerceAtLeast(56f)
 }
 
 private val customIconCache = ConcurrentHashMap<String, Bitmap>()
@@ -192,6 +221,97 @@ fun loadCustomIconBitmap(path: String): Bitmap? {
         customIconCache[path] = bmp
     }
     return bmp
+}
+
+private val ICON_PICKER_ACTIONS = listOf(
+    "com.novalauncher.ACTION_PICK_ICON",
+    "org.adw.launcher.icons.ACTION_PICK_ICON",
+    "com.anddoes.launcher.ACTION_PICK_ICON"
+)
+
+fun buildIconPickerChooserIntent(context: Context): Intent {
+    val pm = context.packageManager
+    val candidates = mutableListOf<Intent>()
+    val seenComponents = mutableSetOf<String>()
+
+    for (action in ICON_PICKER_ACTIONS) {
+        val probe = Intent(action)
+        val resolved = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentActivities(probe, PackageManager.ResolveInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentActivities(probe, 0)
+            }
+        }.getOrDefault(emptyList())
+        for (ri in resolved) {
+            val ai = ri.activityInfo ?: continue
+            val key = "${ai.packageName}/${ai.name}"
+            if (seenComponents.add(key)) {
+                candidates += Intent(action).apply {
+                    setClassName(ai.packageName, ai.name)
+                }
+            }
+        }
+    }
+
+    val imageFallback = Intent(Intent.ACTION_PICK).apply {
+        type = "image/*"
+    }
+
+    return if (candidates.isNotEmpty()) {
+        val primary = candidates.first()
+        val extras = candidates.drop(1) + imageFallback
+        Intent.createChooser(primary, "Pick icon").apply {
+            putExtra(Intent.EXTRA_INITIAL_INTENTS, extras.toTypedArray())
+        }
+    } else {
+        val initial = Intent(ICON_PICKER_ACTIONS.first())
+        val extraActions = ICON_PICKER_ACTIONS.drop(1).map { Intent(it) } + imageFallback
+        Intent.createChooser(initial, "Pick icon").apply {
+            putExtra(Intent.EXTRA_INITIAL_INTENTS, extraActions.toTypedArray())
+        }
+    }
+}
+
+fun decodePickedIconBitmap(context: Context, data: Intent?): Bitmap? {
+    if (data == null) return null
+    val uri: Uri? = data.data ?: data.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+    if (uri != null) {
+        val decoded = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream)
+            }
+        }.getOrNull()
+        if (decoded != null) return ensureSoftwareBitmap(decoded)
+    }
+    val extraBmp = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            data.getParcelableExtra("icon", Bitmap::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            data.getParcelableExtra<Bitmap>("icon")
+        }
+    }.getOrNull()
+    if (extraBmp != null) return ensureSoftwareBitmap(extraBmp)
+
+    val extraUri = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            data.getParcelableExtra("icon", Uri::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            data.getParcelableExtra<Uri>("icon")
+        }
+    }.getOrNull()
+    if (extraUri != null) {
+        val decoded = runCatching {
+            context.contentResolver.openInputStream(extraUri)?.use { stream ->
+                BitmapFactory.decodeStream(stream)
+            }
+        }.getOrNull()
+        if (decoded != null) return ensureSoftwareBitmap(decoded)
+    }
+    return null
 }
 
 fun resolveHomeItemBitmap(
@@ -464,9 +584,10 @@ suspend fun loadInstalledApps(context: Context): List<AppEntry> = withContext(Di
     runCatching {
         la.getActivityList(null, Process.myUserHandle())
             .map { info ->
-                val drawable = runCatching { info.getBadgedIcon(dpi) }.getOrNull()
+                val drawable = runCatching { info.getIcon(dpi) }.getOrNull()
                     ?: runCatching { info.getIcon(0) }.getOrNull()
-                val bmp = runCatching { drawable?.let { drawableToSoftwareBitmap(it, 144) } }.getOrNull()
+                    ?: runCatching { info.getBadgedIcon(dpi) }.getOrNull()
+                val bmp = runCatching { drawable?.let { drawableToSoftwareBitmap(it, 192) } }.getOrNull()
                     ?: Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
                 AppEntry(
                     packageName = info.applicationInfo.packageName,
@@ -497,7 +618,6 @@ suspend fun loadAppShortcuts(context: Context, packageName: String): List<Shortc
             .map { info ->
                 val drawable = runCatching { la.getShortcutIconDrawable(info, dpi) }.getOrNull()
                     ?: runCatching { la.getShortcutIconDrawable(info, 0) }.getOrNull()
-                    ?: runCatching { la.getShortcutBadgedIconDrawable(info, dpi) }.getOrNull()
                 val icon = runCatching { drawable?.let { drawableToSoftwareBitmap(it, 192) } }.getOrNull()
                 ShortcutOption(
                     packageName = info.`package`,
@@ -561,7 +681,6 @@ suspend fun loadHomeShortcutIcons(
                 val drawable = info?.let {
                     runCatching { la.getShortcutIconDrawable(it, dpi) }.getOrNull()
                         ?: runCatching { la.getShortcutIconDrawable(it, 0) }.getOrNull()
-                        ?: runCatching { la.getShortcutBadgedIconDrawable(it, dpi) }.getOrNull()
                 }
                 if (drawable != null) {
                     val raw = drawableToSoftwareBitmap(drawable, 192)
@@ -584,7 +703,6 @@ suspend fun loadHomeShortcutIcons(
                     val drawable = info?.let {
                         runCatching { la.getShortcutIconDrawable(it, dpi) }.getOrNull()
                             ?: runCatching { la.getShortcutIconDrawable(it, 0) }.getOrNull()
-                            ?: runCatching { la.getShortcutBadgedIconDrawable(it, dpi) }.getOrNull()
                     }
                     if (drawable != null) {
                         result[child.id] = trimSquareShortcutBitmap(drawableToSoftwareBitmap(drawable, 192))
@@ -601,8 +719,18 @@ private fun readPositiveSpan(bundle: Bundle?, vararg keys: String): Int? {
     for (k in keys) {
         val intVal = bundle.getInt(k, 0)
         if (intVal > 0) return intVal
-        val strVal = bundle.getString(k)?.trim()?.toIntOrNull()
-        if (strVal != null && strVal > 0) return strVal
+        @Suppress("DEPRECATION")
+        val raw = bundle.get(k)
+        when (raw) {
+            is Number -> {
+                val n = kotlin.math.round(raw.toDouble()).toInt()
+                if (n > 0) return n
+            }
+            is String -> {
+                val n = raw.trim().toFloatOrNull()?.let { kotlin.math.round(it).toInt() }
+                if (n != null && n > 0) return n
+            }
+        }
     }
     return null
 }
@@ -616,19 +744,19 @@ fun resolveWidgetCellSpan(
 ): Pair<Int, Int> {
     val opts = extras?.getBundle(AppWidgetManager.EXTRA_APPWIDGET_OPTIONS) ?: extras
     if (opts != null) {
-        val spanX = readPositiveSpan(opts, "spanX", "colSpan", "w", "-w", "cols", "width_cells", "targetCellWidth")
-        val spanY = readPositiveSpan(opts, "spanY", "rowSpan", "h", "-h", "rows", "height_cells", "targetCellHeight")
+        val spanX = readPositiveSpan(
+            opts,
+            "spanX", "colSpan", "w", "-w", "cols", "width_cells", "targetCellWidth", "width", "cellWidth", "columns", "gridWidth"
+        )
+        val spanY = readPositiveSpan(
+            opts,
+            "spanY", "rowSpan", "h", "-h", "rows", "height_cells", "targetCellHeight", "height", "cellHeight", "gridHeight"
+        )
         if (spanX != null && spanY != null) {
             return spanX.coerceIn(1, maxCols) to spanY.coerceIn(1, maxRows)
         }
-        val optMinW = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)
-        val optMinH = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0)
-        if (optMinW > 0 && optMinH > 0) {
-            val c = kotlin.math.round((optMinW + 30f) / 70f).toInt().coerceIn(1, maxCols)
-            val r = kotlin.math.round((optMinH + 30f) / 70f).toInt().coerceIn(1, maxRows)
-            return c to r
-        }
     }
+    // Read AppWidgetProviderInfo.targetCellWidth & targetCellHeight (API 31+) first before minWidth/minHeight rounding
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         val tcW = info.targetCellWidth
         val tcH = info.targetCellHeight
@@ -636,13 +764,23 @@ fun resolveWidgetCellSpan(
             return tcW.coerceIn(1, maxCols) to tcH.coerceIn(1, maxRows)
         }
     }
+    if (opts != null) {
+        val optMinW = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)
+        val optMinH = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0)
+        if (optMinW > 0 && optMinH > 0) {
+            val c = kotlin.math.round(optMinW / 80f).toInt().coerceIn(1, maxCols)
+            val r = kotlin.math.round(optMinH / 80f).toInt().coerceIn(1, maxRows)
+            return c to r
+        }
+    }
+    // Allow resize bounds down to 40–110dp (maps to 1 cell on an 80dp square cell grid)
     val cols = if (info.minWidth > 0) {
-        kotlin.math.round((info.minWidth + 30f) / 70f).toInt().coerceIn(1, maxCols)
+        kotlin.math.round(info.minWidth / 80f).toInt().coerceIn(1, maxCols)
     } else {
         1
     }
     val rows = if (info.minHeight > 0) {
-        kotlin.math.round((info.minHeight + 30f) / 70f).toInt().coerceIn(1, maxRows)
+        kotlin.math.round(info.minHeight / 80f).toInt().coerceIn(1, maxRows)
     } else {
         1
     }

@@ -23,6 +23,7 @@ export interface HomeGridItem {
   label: string;
   iconKey: string;
   customTint?: string;
+  customIconUrl?: string;
   page: number;
   row: number;
   col: number;
@@ -49,6 +50,8 @@ export interface FluixPrefs {
   homePageCount: number;
   defaultHomePage: number;
   dockEnabled: boolean;
+  invisibleDock: boolean;
+  appSizePercent: number; // 85 to 200
   notificationBadgesEnabled: boolean;
   contactsSearchEnabled: boolean;
   swipeDownAction: SwipeDownAction;

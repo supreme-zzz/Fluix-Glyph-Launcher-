@@ -16,6 +16,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.UserHandle
+import android.util.SizeF
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.view.ViewGroup
@@ -51,7 +52,6 @@ import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -64,6 +64,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
@@ -131,44 +132,95 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
+private sealed class HoverTarget {
+    data class Grid(val page: Int, val row: Int, val col: Int) : HoverTarget()
+    data class Dock(val insertIndex: Int) : HoverTarget()
+}
+
+private data class HoverDragSession(
+    val sourceHomeItem: HomeItem? = null,
+    val sourceDrawerApp: AppEntry? = null,
+    val label: String,
+    val bitmap: Bitmap?,
+    val colSpan: Int,
+    val rowSpan: Int,
+    val isWidget: Boolean,
+    val isFolder: Boolean,
+    val fingerPos: Offset
+)
+
 private class FluixAppWidgetHostView(
     context: Context,
-    private val onLongPressTrigger: () -> Unit
+    private val appWidgetIdValue: Int,
+    private val onLongPressMenu: (Int) -> Unit,
+    private val onHoverStart: (Int, Offset) -> Unit,
+    private val onHoverMove: (Offset) -> Unit,
+    private val onHoverEnd: (Offset) -> Unit
 ) : AppWidgetHostView(context) {
     private val handler = Handler(Looper.getMainLooper())
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
     private var downX = 0f
     private var downY = 0f
+    private var holdStartX = 0f
+    private var holdStartY = 0f
     private var longPressed = false
+    private var dragging = false
+
+    init {
+        super.setPadding(0, 0, 0, 0)
+        clipToPadding = false
+    }
+
+    override fun setPadding(left: Int, top: Int, right: Int, bottom: Int) {
+        super.setPadding(0, 0, 0, 0)
+    }
+
+    override fun setPaddingRelative(start: Int, top: Int, end: Int, bottom: Int) {
+        super.setPaddingRelative(0, 0, 0, 0)
+    }
 
     private val longPressRunnable = Runnable {
         longPressed = true
-        onLongPressTrigger()
+        holdStartX = downX
+        holdStartY = downY
+        parent?.requestDisallowInterceptTouchEvent(true)
+    }
+
+    private fun toWindowOffset(ev: MotionEvent): Offset {
+        val loc = IntArray(2)
+        getLocationInWindow(loc)
+        return Offset(loc[0] + ev.x, loc[1] + ev.y)
     }
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
@@ -177,23 +229,66 @@ private class FluixAppWidgetHostView(
                 downX = ev.x
                 downY = ev.y
                 longPressed = false
+                dragging = false
                 handler.removeCallbacks(longPressRunnable)
-                handler.postDelayed(longPressRunnable, 500L)
+                handler.postDelayed(longPressRunnable, 460L)
             }
             MotionEvent.ACTION_MOVE -> {
-                if (hypot(ev.x - downX, ev.y - downY) > touchSlop) {
-                    handler.removeCallbacks(longPressRunnable)
+                if (!longPressed) {
+                    if (hypot(ev.x - downX, ev.y - downY) > touchSlop) {
+                        handler.removeCallbacks(longPressRunnable)
+                    }
+                } else {
+                    val pos = toWindowOffset(ev)
+                    if (!dragging && hypot(ev.x - holdStartX, ev.y - holdStartY) > touchSlop * 0.7f) {
+                        dragging = true
+                        onHoverStart(appWidgetIdValue, pos)
+                    } else if (dragging) {
+                        onHoverMove(pos)
+                    }
+                    return true
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 handler.removeCallbacks(longPressRunnable)
                 if (longPressed) {
+                    val pos = toWindowOffset(ev)
+                    val wasDragging = dragging
                     longPressed = false
+                    dragging = false
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    if (wasDragging) onHoverEnd(pos) else onLongPressMenu(appWidgetIdValue)
                     return true
                 }
             }
         }
         return longPressed
+    }
+
+    override fun onTouchEvent(ev: MotionEvent): Boolean {
+        if (longPressed) {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_MOVE -> {
+                    val pos = toWindowOffset(ev)
+                    if (!dragging && hypot(ev.x - holdStartX, ev.y - holdStartY) > touchSlop * 0.7f) {
+                        dragging = true
+                        onHoverStart(appWidgetIdValue, pos)
+                    } else if (dragging) {
+                        onHoverMove(pos)
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val pos = toWindowOffset(ev)
+                    val wasDragging = dragging
+                    longPressed = false
+                    dragging = false
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    if (wasDragging) onHoverEnd(pos) else onLongPressMenu(appWidgetIdValue)
+                }
+            }
+            return true
+        }
+        return super.onTouchEvent(ev)
     }
 }
 
@@ -210,6 +305,9 @@ class HomeActivity : FragmentActivity() {
     private lateinit var prefs: Prefs
     private var homePressTick by mutableIntStateOf(0)
     private var widgetLongPressHandler by mutableStateOf<(Int) -> Unit>({})
+    private var widgetHoverStartHandler by mutableStateOf<(Int, Offset) -> Unit>({ _, _ -> })
+    private var widgetHoverMoveHandler by mutableStateOf<(Offset) -> Unit>({})
+    private var widgetHoverEndHandler by mutableStateOf<(Offset) -> Unit>({})
     private var lastBlurRadius: Int = -1
     private var pendingWidgetConfigCallback: ((Boolean) -> Unit)? = null
     private val appWidgetHost by lazy {
@@ -219,9 +317,14 @@ class HomeActivity : FragmentActivity() {
                 appWidgetId: Int,
                 appWidget: AppWidgetProviderInfo?
             ): AppWidgetHostView {
-                return FluixAppWidgetHostView(context) {
-                    widgetLongPressHandler(appWidgetId)
-                }
+                return FluixAppWidgetHostView(
+                    context = context,
+                    appWidgetIdValue = appWidgetId,
+                    onLongPressMenu = { widgetLongPressHandler(it) },
+                    onHoverStart = { id, winPos -> widgetHoverStartHandler(id, winPos) },
+                    onHoverMove = { winPos -> widgetHoverMoveHandler(winPos) },
+                    onHoverEnd = { winPos -> widgetHoverEndHandler(winPos) }
+                )
             }
         }
     }
@@ -237,7 +340,12 @@ class HomeActivity : FragmentActivity() {
                 prefs = prefs,
                 appWidgetHost = appWidgetHost,
                 homePressTick = homePressTick,
-                onRegisterWidgetLongPress = { widgetLongPressHandler = it },
+                onRegisterWidgetHandlers = { onMenu, onStart, onMove, onEnd ->
+                    widgetLongPressHandler = onMenu
+                    widgetHoverStartHandler = onStart
+                    widgetHoverMoveHandler = onMove
+                    widgetHoverEndHandler = onEnd
+                },
                 onUpdateBlur = { progress -> applyWindowBlur(progress) },
                 onLaunchWidgetConfigure = { widgetId, onResult ->
                     pendingWidgetConfigCallback = onResult
@@ -305,7 +413,12 @@ private fun HomeScreen(
     prefs: Prefs,
     appWidgetHost: AppWidgetHost,
     homePressTick: Int,
-    onRegisterWidgetLongPress: ((Int) -> Unit) -> Unit,
+    onRegisterWidgetHandlers: (
+        onMenu: (Int) -> Unit,
+        onHoverStart: (Int, Offset) -> Unit,
+        onHoverMove: (Offset) -> Unit,
+        onHoverEnd: (Offset) -> Unit
+    ) -> Unit,
     onUpdateBlur: (Float) -> Unit,
     onLaunchWidgetConfigure: (Int, (Boolean) -> Unit) -> Unit
 ) {
@@ -325,7 +438,7 @@ private fun HomeScreen(
     var quickSettingsOpen by remember { mutableStateOf(false) }
     var emptySpaceSlot by remember { mutableStateOf<GridSlotTarget?>(null) }
     var widgetPickerOpen by remember { mutableStateOf(false) }
-    var addAppMode by remember { mutableStateOf<String?>(null) } // "home", "folder:<id>"
+    var addAppMode by remember { mutableStateOf<String?>(null) } // "folder:<id>"
     var pageOverviewOpen by remember { mutableStateOf(false) }
     var recentsOpen by remember { mutableStateOf(false) }
     var openFolderId by remember { mutableStateOf<String?>(null) }
@@ -340,18 +453,18 @@ private fun HomeScreen(
 
     var selectedDrawerApp by remember { mutableStateOf<AppEntry?>(null) }
     var selectedHomeItem by remember { mutableStateOf<HomeItem?>(null) }
-    var movingHomeItem by remember { mutableStateOf<HomeItem?>(null) }
     var mergingSourceItem by remember { mutableStateOf<HomeItem?>(null) }
-    var draggingDrawerApp by remember { mutableStateOf<AppEntry?>(null) }
-    var dragFingerPos by remember { mutableStateOf(Offset.Zero) }
+    var hoverDrag by remember { mutableStateOf<HoverDragSession?>(null) }
     var gridBounds by remember { mutableStateOf(Rect.Zero) }
     var dockBounds by remember { mutableStateOf(Rect.Zero) }
-    var editHomeMode by remember { mutableStateOf(false) }
+    var rootWindowOffset by remember { mutableStateOf(Offset.Zero) }
 
     var pendingWidgetEntry by remember { mutableStateOf<WidgetProviderEntry?>(null) }
     var pendingWidgetId by remember { mutableIntStateOf(-1) }
+    var editingIconItemId by remember { mutableStateOf<String?>(null) }
 
     val badgeCounts by NotificationBadgeStore.counts.collectAsState()
+    val density = LocalDensity.current
 
     val pageCount = remember(prefsTick, homeItems) { prefs.homePageCount }
     val pagerState = rememberPagerState(
@@ -365,7 +478,34 @@ private fun HomeScreen(
         animationSpec = fluixTween(prefs, 220),
         label = "home_accent"
     )
-    val iconShape = remember(prefsTick) { shapeForIcon(prefs.iconShape) }
+    val iconShape = remember(prefsTick) {
+        shapeForIcon(prefs.iconShape, (58f * (prefs.appSizePercent / 100f)).dp)
+    }
+
+    val iconPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { res ->
+        val targetId = editingIconItemId
+        editingIconItemId = null
+        if (targetId != null && res.resultCode == Activity.RESULT_OK) {
+            val bmp = decodePickedIconBitmap(context, res.data)
+            if (bmp != null) {
+                val path = saveCustomIconBitmap(
+                    context,
+                    "edit_${targetId}_${System.currentTimeMillis()}",
+                    bmp
+                )
+                if (path.isNotBlank()) {
+                    prefs.updateHomeItemIcon(targetId, path)
+                    homeItems = prefs.homeItems()
+                    prefsTick++
+                    Toast.makeText(context, "Updated icon", Toast.LENGTH_SHORT).show()
+                }
+            } else {
+                Toast.makeText(context, "Could not read selected icon", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     val closeDrawer: () -> Unit = remember(focusManager, keyboardController) {
         {
@@ -414,7 +554,26 @@ private fun HomeScreen(
         }
     }
 
+    fun buildSquareWidgetSizeBundle(colSpan: Int, rowSpan: Int): Bundle {
+        val dm = context.resources.displayMetrics
+        val screenWdp = dm.widthPixels / dm.density
+        val availHdp = (dm.heightPixels / dm.density) - 160f
+        val cellDp = computeSquareCellSizeDp(screenWdp, availHdp, prefs.homeCols, prefs.homeRows)
+        val wDp = (colSpan * cellDp).roundToInt().coerceAtLeast(48)
+        val hDp = (rowSpan * cellDp).roundToInt().coerceAtLeast(48)
+        return Bundle().apply {
+            putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, wDp)
+            putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, hDp)
+            putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, wDp)
+            putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, hDp)
+        }
+    }
+
     fun addCommittedWidget(entry: WidgetProviderEntry, id: Int) {
+        runCatching {
+            val bundle = buildSquareWidgetSizeBundle(entry.defaultColSpan, entry.defaultRowSpan)
+            AppWidgetManager.getInstance(context).updateAppWidgetOptions(id, bundle)
+        }
         prefs.addHomeWidget(
             appWidgetId = id,
             packageName = entry.packageName,
@@ -471,19 +630,7 @@ private fun HomeScreen(
             return
         }
         val awm = AppWidgetManager.getInstance(context)
-        val dm = context.resources.displayMetrics
-        val screenWdp = (dm.widthPixels / dm.density).roundToInt().coerceAtLeast(320)
-        val screenHdp = (dm.heightPixels / dm.density).roundToInt().coerceAtLeast(560)
-        val cellWdp = ((screenWdp - 20) / prefs.homeCols.coerceAtLeast(1)).coerceAtLeast(56)
-        val cellHdp = ((screenHdp - 140) / prefs.homeRows.coerceAtLeast(1)).coerceAtLeast(72)
-        val minW = (entry.defaultColSpan * cellWdp).coerceAtLeast(64)
-        val minH = (entry.defaultRowSpan * cellHdp).coerceAtLeast(64)
-        val sizeBundle = Bundle().apply {
-            putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, minW)
-            putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, minH)
-            putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, minW)
-            putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, minH)
-        }
+        val sizeBundle = buildSquareWidgetSizeBundle(entry.defaultColSpan, entry.defaultRowSpan)
         val allowed = runCatching {
             awm.bindAppWidgetIdIfAllowed(id, entry.providerInfo.profile, entry.providerInfo.provider, sizeBundle)
         }.getOrDefault(false)
@@ -513,15 +660,14 @@ private fun HomeScreen(
         if (homePressTick > 0) {
             closeDrawer()
             selectedHomeItem = null
-            movingHomeItem = null
             mergingSourceItem = null
+            hoverDrag = null
             openFolderId = null
             emptySpaceSlot = null
             widgetPickerOpen = false
             addAppMode = null
             pageOverviewOpen = false
             recentsOpen = false
-            editHomeMode = false
             val def = prefs.defaultHomePage.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
             if (pagerState.currentPage != def) {
                 pagerState.animateScrollToPage(def)
@@ -579,15 +725,14 @@ private fun HomeScreen(
                 Lifecycle.Event.ON_STOP -> {
                     closeDrawer()
                     selectedHomeItem = null
-                    movingHomeItem = null
                     mergingSourceItem = null
+                    hoverDrag = null
                     openFolderId = null
                     emptySpaceSlot = null
                     widgetPickerOpen = false
                     addAppMode = null
                     pageOverviewOpen = false
                     recentsOpen = false
-                    editHomeMode = false
                 }
                 else -> Unit
             }
@@ -596,12 +741,94 @@ private fun HomeScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(homeItems) {
-        onRegisterWidgetLongPress { widgetId ->
-            val match = homeItems.firstOrNull { it.type == HomeItemType.WIDGET && it.appWidgetId == widgetId }
-            if (match != null) {
-                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                selectedHomeItem = match
+    fun finishHoverSession(endPos: Offset) {
+        val session = hoverDrag ?: return
+        val updated = session.copy(fingerPos = endPos)
+        hoverDrag = null
+        val target = computeHoverTarget(
+            session = updated,
+            homeItems = homeItems,
+            gridBounds = gridBounds,
+            dockBounds = dockBounds,
+            currentPage = pagerState.currentPage,
+            prefs = prefs,
+            density = density
+        )
+        if (target == null) {
+            Toast.makeText(context, "Place onto an empty spot", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val placed = commitHoverPlacement(updated, target, homeItems, prefs)
+        if (placed) {
+            homeItems = prefs.homeItems()
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        } else {
+            Toast.makeText(context, "Not enough empty space there", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    LaunchedEffect(homeItems, apps, shortcutIcons, gridBounds, dockBounds, rootWindowOffset) {
+        onRegisterWidgetHandlers(
+            { widgetId ->
+                val match = homeItems.firstOrNull { it.type == HomeItemType.WIDGET && it.appWidgetId == widgetId }
+                if (match != null) {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    selectedHomeItem = match
+                }
+            },
+            { widgetId, winPos ->
+                val match = homeItems.firstOrNull { it.type == HomeItemType.WIDGET && it.appWidgetId == widgetId }
+                if (match != null) {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    hoverDrag = HoverDragSession(
+                        sourceHomeItem = match,
+                        label = match.label,
+                        bitmap = resolveHomeItemBitmap(match, apps, shortcutIcons),
+                        colSpan = match.colSpan,
+                        rowSpan = match.rowSpan,
+                        isWidget = true,
+                        isFolder = false,
+                        fingerPos = winPos - rootWindowOffset
+                    )
+                }
+            },
+            { winPos ->
+                hoverDrag = hoverDrag?.copy(fingerPos = winPos - rootWindowOffset)
+            },
+            { winPos ->
+                finishHoverSession(winPos - rootWindowOffset)
+            }
+        )
+    }
+
+    val activeHoverTarget = remember(hoverDrag, homeItems, gridBounds, dockBounds, pagerState.currentPage, prefsTick, density) {
+        hoverDrag?.let { session ->
+            computeHoverTarget(
+                session = session,
+                homeItems = homeItems,
+                gridBounds = gridBounds,
+                dockBounds = dockBounds,
+                currentPage = pagerState.currentPage,
+                prefs = prefs,
+                density = density
+            )
+        }
+    }
+
+    // Edge auto-page-flip while hovering across pages
+    LaunchedEffect(hoverDrag?.fingerPos, gridBounds, pageCount) {
+        val active = hoverDrag ?: return@LaunchedEffect
+        if (gridBounds.width <= 0f || pageCount <= 1) return@LaunchedEffect
+        val fx = active.fingerPos.x
+        val nextPage = when {
+            fx < gridBounds.left + 28f && pagerState.currentPage > 0 -> pagerState.currentPage - 1
+            fx > gridBounds.right - 28f && pagerState.currentPage < pageCount - 1 -> pagerState.currentPage + 1
+            else -> null
+        }
+        if (nextPage != null) {
+            delay(420L)
+            if (hoverDrag != null) {
+                pagerState.animateScrollToPage(nextPage)
             }
         }
     }
@@ -621,7 +848,7 @@ private fun HomeScreen(
             )
         }
         drawerProgress.animateTo(target, animSpec)
-        if (!drawerTarget && draggingDrawerApp == null &&
+        if (!drawerTarget && hoverDrag == null &&
             (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0)
         ) {
             listState.scrollToItem(0)
@@ -640,11 +867,11 @@ private fun HomeScreen(
             addAppMode != null ||
             pageOverviewOpen ||
             recentsOpen ||
-            movingHomeItem != null ||
-            mergingSourceItem != null ||
-            editHomeMode
+            hoverDrag != null ||
+            mergingSourceItem != null
     ) {
         when {
+            hoverDrag != null -> hoverDrag = null
             selectedDrawerApp != null -> selectedDrawerApp = null
             selectedHomeItem != null -> selectedHomeItem = null
             openFolderId != null -> openFolderId = null
@@ -653,9 +880,7 @@ private fun HomeScreen(
             emptySpaceSlot != null -> emptySpaceSlot = null
             pageOverviewOpen -> pageOverviewOpen = false
             recentsOpen -> recentsOpen = false
-            movingHomeItem != null -> movingHomeItem = null
             mergingSourceItem != null -> mergingSourceItem = null
-            editHomeMode -> editHomeMode = false
             quickSettingsOpen -> quickSettingsOpen = false
             query.isNotEmpty() -> query = ""
             drawerTarget -> closeDrawer()
@@ -687,6 +912,7 @@ private fun HomeScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .onGloballyPositioned { rootWindowOffset = it.positionInWindow() }
             .drawBehind {
                 val p = drawerProgress.value
                 if (p > 0.005f) {
@@ -711,87 +937,81 @@ private fun HomeScreen(
                 ) {
                     if (showHomeCanvas) {
                         HomeCanvasColumn(
-                        prefs = prefs,
-                        pagerState = pagerState,
-                        pageCount = pageCount,
-                        homeItems = homeItems,
-                        apps = apps,
-                        shortcutIcons = shortcutIcons,
-                        badgeCounts = badgeCounts,
-                        appWidgetHost = appWidgetHost,
-                        iconShape = iconShape,
-                        accent = accent,
-                        drawerProgressProvider = { drawerProgress.value },
-                        movingHomeItem = movingHomeItem,
-                        mergingSourceItem = mergingSourceItem,
-                        editHomeMode = editHomeMode,
-                        onGridBounds = { gridBounds = it },
-                        onDockBounds = { dockBounds = it },
-                        onOpenQuickSettings = { quickSettingsOpen = !quickSettingsOpen },
-                        onOpenDrawer = {
-                            drawerSearchExpanded = false
-                            drawerTarget = true
-                        },
-                        onSwipeDown = {
-                            if (prefs.swipeDownAction == SwipeDownAction.NOTIFICATIONS) {
-                                if (!expandNotificationShade(context)) {
+                            prefs = prefs,
+                            pagerState = pagerState,
+                            pageCount = pageCount,
+                            homeItems = homeItems,
+                            apps = apps,
+                            shortcutIcons = shortcutIcons,
+                            badgeCounts = badgeCounts,
+                            appWidgetHost = appWidgetHost,
+                            iconShape = iconShape,
+                            accent = accent,
+                            drawerProgressProvider = { drawerProgress.value },
+                            hoverSession = hoverDrag,
+                            hoverTarget = activeHoverTarget,
+                            mergingSourceItem = mergingSourceItem,
+                            onGridBounds = { gridBounds = it },
+                            onDockBounds = { dockBounds = it },
+                            onOpenQuickSettings = { quickSettingsOpen = !quickSettingsOpen },
+                            onOpenDrawer = {
+                                drawerSearchExpanded = false
+                                drawerTarget = true
+                            },
+                            onSwipeDown = {
+                                if (prefs.swipeDownAction == SwipeDownAction.NOTIFICATIONS) {
+                                    if (!expandNotificationShade(context)) {
+                                        drawerSearchExpanded = true
+                                        drawerTarget = true
+                                    }
+                                } else {
                                     drawerSearchExpanded = true
                                     drawerTarget = true
                                 }
-                            } else {
-                                drawerSearchExpanded = true
-                                drawerTarget = true
-                            }
-                        },
-                        onPinchOverview = { pageOverviewOpen = true },
-                        onDoneMode = {
-                            movingHomeItem = null
-                            mergingSourceItem = null
-                            editHomeMode = false
-                        },
-                        onLongPressEmpty = { slot ->
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            emptySpaceSlot = slot
-                        },
-                        onTapEmptySlot = { page, row, col, isDock ->
-                            val moving = movingHomeItem
-                            if (moving != null) {
-                                prefs.moveHomeItem(moving.id, page, row, col, toDock = isDock)
-                                homeItems = prefs.homeItems()
-                                movingHomeItem = null
-                            }
-                        },
-                        onTapHomeItem = { tapped ->
-                            val moving = movingHomeItem
-                            val merging = mergingSourceItem
-                            when {
-                                merging != null -> {
-                                    if (prefs.mergeItemsIntoFolder(merging.id, tapped.id)) {
-                                        homeItems = prefs.homeItems()
-                                        Toast.makeText(context, "Added to folder", Toast.LENGTH_SHORT).show()
+                            },
+                            onPinchOverview = { pageOverviewOpen = true },
+                            onDoneMerge = { mergingSourceItem = null },
+                            onLongPressEmpty = { slot ->
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                emptySpaceSlot = slot
+                            },
+                            onTapHomeItem = { tapped ->
+                                val merging = mergingSourceItem
+                                when {
+                                    merging != null -> {
+                                        if (prefs.mergeItemsIntoFolder(merging.id, tapped.id)) {
+                                            homeItems = prefs.homeItems()
+                                            Toast.makeText(context, "Added to folder", Toast.LENGTH_SHORT).show()
+                                        }
+                                        mergingSourceItem = null
                                     }
-                                    mergingSourceItem = null
+                                    tapped.type == HomeItemType.FOLDER -> openFolderId = tapped.id
+                                    else -> launchHomeItem(context, prefs, tapped)
                                 }
-                                moving != null -> {
-                                    if (tapped.type == HomeItemType.FOLDER &&
-                                        (moving.type == HomeItemType.APP || moving.type == HomeItemType.SHORTCUT)
-                                    ) {
-                                        prefs.mergeItemsIntoFolder(moving.id, tapped.id)
-                                    } else {
-                                        prefs.moveHomeItem(moving.id, tapped.page, tapped.row, tapped.col, toDock = tapped.isDock)
-                                    }
-                                    homeItems = prefs.homeItems()
-                                    movingHomeItem = null
-                                }
-                                editHomeMode -> selectedHomeItem = tapped
-                                tapped.type == HomeItemType.FOLDER -> openFolderId = tapped.id
-                                else -> launchHomeItem(context, prefs, tapped)
+                            },
+                            onLongPressHomeItem = { held ->
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                selectedHomeItem = held
+                            },
+                            onStartHoverItem = { item, pos ->
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                hoverDrag = HoverDragSession(
+                                    sourceHomeItem = item,
+                                    label = item.label,
+                                    bitmap = resolveHomeItemBitmap(item, apps, shortcutIcons),
+                                    colSpan = item.colSpan,
+                                    rowSpan = item.rowSpan,
+                                    isWidget = item.type == HomeItemType.WIDGET,
+                                    isFolder = item.type == HomeItemType.FOLDER,
+                                    fingerPos = pos
+                                )
+                            },
+                            onMoveHoverItem = { pos ->
+                                hoverDrag = hoverDrag?.copy(fingerPos = pos)
+                            },
+                            onEndHoverItem = { pos ->
+                                finishHoverSession(pos)
                             }
-                        },
-                        onLongPressHomeItem = { held ->
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            selectedHomeItem = held
-                        }
                         )
                     }
                 }
@@ -804,123 +1024,163 @@ private fun HomeScreen(
                             .zIndex(if (showDrawerSheet) 2f else -1f)
                     ) {
                         AppDrawerSheet(
-                        listState = listState,
-                        drawerProgressProvider = { drawerProgress.value },
-                        query = query,
-                        searchExpanded = drawerSearchExpanded,
-                        grouping = drawerGrouping,
-                        suggestions = suggestions,
-                        visibleApps = visibleApps,
-                        contacts = contacts,
-                        contactsEnabled = prefs.contactsSearchEnabled,
-                        contactsPermGranted = contactsPermGranted,
-                        badgeCounts = badgeCounts,
-                        prefs = prefs,
-                        accent = accent,
-                        iconShape = iconShape,
-                        onToggleSearch = {
-                            drawerSearchExpanded = !drawerSearchExpanded
-                            if (!drawerSearchExpanded) {
-                                query = ""
-                                focusManager.clearFocus()
-                                keyboardController?.hide()
-                            }
-                        },
-                        onQueryChange = { query = it },
-                        onSubmitSearch = {
-                            val first = visibleApps.firstOrNull()
-                            if (first != null) {
-                                focusManager.clearFocus()
-                                keyboardController?.hide()
-                                launchApp(context, prefs, first)
+                            listState = listState,
+                            drawerProgressProvider = { drawerProgress.value },
+                            query = query,
+                            searchExpanded = drawerSearchExpanded,
+                            grouping = drawerGrouping,
+                            suggestions = suggestions,
+                            visibleApps = visibleApps,
+                            contacts = contacts,
+                            contactsEnabled = prefs.contactsSearchEnabled,
+                            contactsPermGranted = contactsPermGranted,
+                            badgeCounts = badgeCounts,
+                            prefs = prefs,
+                            accent = accent,
+                            iconShape = iconShape,
+                            onToggleSearch = {
+                                drawerSearchExpanded = !drawerSearchExpanded
+                                if (!drawerSearchExpanded) {
+                                    query = ""
+                                    focusManager.clearFocus()
+                                    keyboardController?.hide()
+                                }
+                            },
+                            onQueryChange = { query = it },
+                            onSubmitSearch = {
+                                val first = visibleApps.firstOrNull()
+                                if (first != null) {
+                                    focusManager.clearFocus()
+                                    keyboardController?.hide()
+                                    launchApp(context, prefs, first)
+                                    closeDrawer()
+                                } else if (query.isNotBlank()) {
+                                    val url = "https://www.google.com/search?q=" + Uri.encode(query)
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                    closeDrawer()
+                                }
+                            },
+                            onOpenQuickSettings = { quickSettingsOpen = !quickSettingsOpen },
+                            onSetGrouping = { next ->
+                                drawerGrouping = next
+                                prefs.drawerGrouping = next
+                            },
+                            onRequestContactsPerm = {
+                                contactsPermLauncher.launch(Manifest.permission.READ_CONTACTS)
+                            },
+                            onCallContact = { c ->
+                                runCatching {
+                                    context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${c.phone}")))
+                                }
                                 closeDrawer()
-                            } else if (query.isNotBlank()) {
+                            },
+                            onCloseDrawer = closeDrawer,
+                            onClickApp = { app ->
+                                launchApp(context, prefs, app)
+                                closeDrawer()
+                            },
+                            onLongPressApp = { app ->
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                selectedDrawerApp = app
+                            },
+                            onStartDragApp = { app, pos ->
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                hoverDrag = HoverDragSession(
+                                    sourceDrawerApp = app,
+                                    label = app.label,
+                                    bitmap = app.icon,
+                                    colSpan = 1,
+                                    rowSpan = 1,
+                                    isWidget = false,
+                                    isFolder = false,
+                                    fingerPos = pos
+                                )
+                                drawerTarget = false
+                            },
+                            onMoveDragApp = { pos ->
+                                hoverDrag = hoverDrag?.copy(fingerPos = pos)
+                            },
+                            onDropDragApp = { pos ->
+                                finishHoverSession(pos)
+                            },
+                            onWebSearch = {
                                 val url = "https://www.google.com/search?q=" + Uri.encode(query)
                                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                                 closeDrawer()
                             }
-                        },
-                        onOpenQuickSettings = { quickSettingsOpen = !quickSettingsOpen },
-                        onSetGrouping = { next ->
-                            drawerGrouping = next
-                            prefs.drawerGrouping = next
-                        },
-                        onRequestContactsPerm = {
-                            contactsPermLauncher.launch(Manifest.permission.READ_CONTACTS)
-                        },
-                        onCallContact = { c ->
-                            runCatching {
-                                context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${c.phone}")))
-                            }
-                            closeDrawer()
-                        },
-                        onCloseDrawer = closeDrawer,
-                        onClickApp = { app ->
-                            launchApp(context, prefs, app)
-                            closeDrawer()
-                        },
-                        onLongPressApp = { app ->
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            selectedDrawerApp = app
-                        },
-                        onStartDragApp = { app, pos ->
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            draggingDrawerApp = app
-                            dragFingerPos = pos
-                            drawerTarget = false
-                        },
-                        onMoveDragApp = { pos -> dragFingerPos = pos },
-                        onDropDragApp = { pos ->
-                            val dropped = draggingDrawerApp
-                            draggingDrawerApp = null
-                            if (dropped != null) {
-                                handleDropFromDrawer(
-                                    dropped = dropped,
-                                    pos = pos,
-                                    gridBounds = gridBounds,
-                                    dockBounds = dockBounds,
-                                    currentPage = pagerState.currentPage,
-                                    prefs = prefs
-                                )
-                                homeItems = prefs.homeItems()
-                                Toast.makeText(context, "Added ${dropped.label}", Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        onWebSearch = {
-                            val url = "https://www.google.com/search?q=" + Uri.encode(query)
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                            closeDrawer()
-                        }
                         )
                     }
                 }
             }
         }
 
-        // Floating dragged icon from Drawer to Home
-        val dragging = draggingDrawerApp
-        if (dragging != null) {
-            val density = LocalDensity.current
-            val halfPx = with(density) { 28.dp.toPx() }
-            val dragImg = remember(dragging.icon) { dragging.icon.asImageBitmap() }
-            Image(
-                bitmap = dragImg,
-                contentDescription = dragging.label,
+        // Floating hovered icon/item following user finger over Home & Dock
+        val activeDrag = hoverDrag
+        if (activeDrag != null) {
+            val baseScaledDp = 58f * (prefs.appSizePercent / 100f)
+            val isMulti = activeDrag.colSpan > 1 || activeDrag.rowSpan > 1
+            val floatW = if (isMulti) (64 * activeDrag.colSpan).coerceIn(72, 184).dp else baseScaledDp.dp
+            val floatH = if (isMulti) (64 * activeDrag.rowSpan).coerceIn(72, 160).dp else baseScaledDp.dp
+            val halfWpx = with(density) { (floatW * 0.5f).toPx() }
+            val halfHpx = with(density) { (floatH * 0.5f).toPx() }
+            val dragImg = remember(activeDrag.bitmap) { activeDrag.bitmap?.asImageBitmap() }
+            val minFloatSide = minOf(floatW.value, floatH.value)
+            val floatShape = if (isMulti) {
+                cardShapeForStyle(prefs.iconShape, minFloatSide)
+            } else {
+                iconShape
+            }
+            Box(
                 modifier = Modifier
+                    .zIndex(20f)
                     .offset {
                         IntOffset(
-                            (dragFingerPos.x - halfPx).roundToInt(),
-                            (dragFingerPos.y - halfPx).roundToInt()
+                            (activeDrag.fingerPos.x - halfWpx).roundToInt(),
+                            (activeDrag.fingerPos.y - halfHpx).roundToInt()
                         )
                     }
-                    .size(56.dp)
+                    .size(width = floatW, height = floatH)
                     .graphicsLayer {
-                        scaleX = 1.15f
-                        scaleY = 1.15f
-                        alpha = 0.92f
+                        scaleX = 1.10f
+                        scaleY = 1.10f
+                        alpha = if (activeHoverTarget != null) 0.94f else 0.72f
                     }
-                    .clip(iconShape)
-            )
+                    .clip(floatShape)
+                    .background(FluixCardPalette.Matte.copy(alpha = 0.88f))
+                    .border(
+                        width = if (isMulti) FluixCardPalette.rimWidthDp(minFloatSide) else 1.5.dp,
+                        color = if (activeHoverTarget != null) accent else FluixCardPalette.DarkRim,
+                        shape = floatShape
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                if (activeDrag.isFolder && activeDrag.sourceHomeItem != null) {
+                    FolderIconPreview(
+                        folder = activeDrag.sourceHomeItem,
+                        apps = apps,
+                        shortcutIcons = shortcutIcons,
+                        iconShape = iconShape,
+                        badgeCount = 0,
+                        accent = accent,
+                        sizeDp = baseScaledDp
+                    )
+                } else if (dragImg != null) {
+                    Image(
+                        bitmap = dragImg,
+                        contentDescription = activeDrag.label,
+                        contentScale = if (isMulti) ContentScale.Crop else ContentScale.Fit,
+                        filterQuality = FilterQuality.High,
+                        modifier = Modifier.fillMaxSize().clip(floatShape)
+                    )
+                } else {
+                    Text(
+                        activeDrag.label.take(2).uppercase(),
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
         }
 
         // Overlays & Modal Sheets
@@ -928,13 +1188,6 @@ private fun HomeScreen(
             QuickSettingsOverlay(
                 prefs = prefs,
                 accent = accent,
-                canEditHome = !drawerTarget && homeItems.isNotEmpty(),
-                editHomeMode = editHomeMode,
-                onToggleEditHome = {
-                    quickSettingsOpen = false
-                    editHomeMode = !editHomeMode
-                    movingHomeItem = null
-                },
                 onTriggerDecipher = {
                     quickSettingsOpen = false
                     triggerStealthDecipher()
@@ -984,9 +1237,6 @@ private fun HomeScreen(
                 onOpenWidgets = {
                     widgetPickerOpen = true
                 },
-                onOpenAddApp = {
-                    addAppMode = "home"
-                },
                 onCreateFolder = {
                     val created = prefs.createFolder(
                         name = "Folder",
@@ -1007,10 +1257,6 @@ private fun HomeScreen(
                     emptySpaceSlot = null
                     recentsOpen = true
                 },
-                onEditLayout = {
-                    emptySpaceSlot = null
-                    editHomeMode = true
-                },
                 onOpenSettings = {
                     emptySpaceSlot = null
                     context.startActivity(Intent(context, MainActivity::class.java).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
@@ -1021,12 +1267,8 @@ private fun HomeScreen(
 
         val drawerApp = selectedDrawerApp
         if (drawerApp != null) {
-            val isOnHome = homeItems.any { !it.isDock && it.type == HomeItemType.APP && it.componentName == drawerApp.componentName }
-            val isOnDock = homeItems.any { it.isDock && it.type == HomeItemType.APP && it.componentName == drawerApp.componentName }
             DrawerAppActionSheet(
                 app = drawerApp,
-                onHome = isOnHome,
-                onDock = isOnDock,
                 prefs = prefs,
                 accent = accent,
                 iconShape = iconShape,
@@ -1034,27 +1276,6 @@ private fun HomeScreen(
                     selectedDrawerApp = null
                     launchApp(context, prefs, drawerApp)
                     closeDrawer()
-                },
-                onToggleHome = {
-                    if (isOnHome) {
-                        prefs.removeHomeItem("app:${drawerApp.componentName}")
-                        Toast.makeText(context, "Removed ${drawerApp.label} from Home", Toast.LENGTH_SHORT).show()
-                    } else {
-                        prefs.addHomeApp(drawerApp.packageName, drawerApp.componentName, drawerApp.label, page = pagerState.currentPage)
-                        Toast.makeText(context, "Added ${drawerApp.label} to Home", Toast.LENGTH_SHORT).show()
-                    }
-                    homeItems = prefs.homeItems()
-                    selectedDrawerApp = null
-                },
-                onToggleDock = {
-                    if (isOnDock) {
-                        prefs.removeHomeItem("app:${drawerApp.componentName}")
-                    } else {
-                        val added = prefs.addHomeApp(drawerApp.packageName, drawerApp.componentName, drawerApp.label, toDock = true)
-                        if (!added) Toast.makeText(context, "Dock is full", Toast.LENGTH_SHORT).show()
-                    }
-                    homeItems = prefs.homeItems()
-                    selectedDrawerApp = null
                 },
                 onLaunchShortcut = { sc ->
                     selectedDrawerApp = null
@@ -1078,7 +1299,7 @@ private fun HomeScreen(
                     )
                     homeItems = prefs.homeItems()
                     selectedDrawerApp = null
-                    Toast.makeText(context, "Pinned ${sc.label} to Home", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "Pinned ${sc.label}", Toast.LENGTH_SHORT).show()
                 },
                 onOpenAppInfo = {
                     selectedDrawerApp = null
@@ -1100,41 +1321,34 @@ private fun HomeScreen(
                 prefs = prefs,
                 accent = accent,
                 iconShape = iconShape,
-                onMove = {
-                    movingHomeItem = homeItem
-                    selectedHomeItem = null
-                    editHomeMode = false
+                onAppSizeChanged = { pct ->
+                    prefs.appSizePercent = pct
+                    prefsTick++
                 },
-                onToggleDock = {
-                    if (homeItem.isDock) {
-                        prefs.undockHomeItem(homeItem.id, pagerState.currentPage)
-                        homeItems = prefs.homeItems()
-                        selectedHomeItem = null
-                        Toast.makeText(context, "Moved ${homeItem.label} to Home", Toast.LENGTH_SHORT).show()
-                    } else if (prefs.dockHomeItem(homeItem.id)) {
-                        homeItems = prefs.homeItems()
-                        selectedHomeItem = null
-                        Toast.makeText(context, "Moved ${homeItem.label} to Dock", Toast.LENGTH_SHORT).show()
-                    } else {
-                        Toast.makeText(context, "Dock is full — use Move to swap a slot", Toast.LENGTH_SHORT).show()
+                onEditIcon = {
+                    editingIconItemId = homeItem.id
+                    selectedHomeItem = null
+                    runCatching {
+                        iconPickerLauncher.launch(buildIconPickerChooserIntent(context))
+                    }.onFailure {
+                        editingIconItemId = null
+                        Toast.makeText(context, "No icon picker found", Toast.LENGTH_SHORT).show()
                     }
+                },
+                onResetIcon = {
+                    prefs.updateHomeItemIcon(homeItem.id, "")
+                    homeItems = prefs.homeItems()
+                    selectedHomeItem = null
+                    prefsTick++
+                    Toast.makeText(context, "Reset icon", Toast.LENGTH_SHORT).show()
                 },
                 onCreateFolderFromItem = {
                     mergingSourceItem = homeItem
                     selectedHomeItem = null
-                    editHomeMode = false
                 },
                 onOpenFolder = {
                     openFolderId = homeItem.id
                     selectedHomeItem = null
-                },
-                onResize = { newColSpan, newRowSpan ->
-                    if (prefs.resizeHomeItem(homeItem.id, newColSpan, newRowSpan)) {
-                        homeItems = prefs.homeItems()
-                        selectedHomeItem = homeItems.firstOrNull { it.id == homeItem.id }
-                    } else {
-                        Toast.makeText(context, "Not enough space to resize", Toast.LENGTH_SHORT).show()
-                    }
                 },
                 onOpenAppInfo = {
                     selectedHomeItem = null
@@ -1151,7 +1365,6 @@ private fun HomeScreen(
                     prefs.removeHomeItem(homeItem.id)
                     homeItems = prefs.homeItems()
                     selectedHomeItem = null
-                    editHomeMode = false
                 },
                 onDismiss = { selectedHomeItem = null }
             )
@@ -1182,13 +1395,6 @@ private fun HomeScreen(
                 onAddAppsToFolder = {
                     addAppMode = "folder:${activeFolder.id}"
                 },
-                onResizeFolder = { cs, rs ->
-                    if (prefs.resizeHomeItem(activeFolder.id, cs, rs)) {
-                        homeItems = prefs.homeItems()
-                    } else {
-                        Toast.makeText(context, "Not enough space to resize folder", Toast.LENGTH_SHORT).show()
-                    }
-                },
                 onDismiss = { openFolderId = null }
             )
         }
@@ -1203,38 +1409,25 @@ private fun HomeScreen(
         }
 
         val mode = addAppMode
-        if (mode != null) {
+        if (mode != null && mode.startsWith("folder:")) {
             AddAppPickerSheet(
-                title = if (mode.startsWith("folder:")) "Add to Folder" else "Add App to Home",
+                title = "Add to Folder",
                 apps = visibleApps,
                 prefs = prefs,
                 accent = accent,
                 iconShape = iconShape,
                 onPickApp = { picked ->
-                    if (mode.startsWith("folder:")) {
-                        val fid = mode.removePrefix("folder:")
-                        prefs.addChildToFolder(
-                            fid,
-                            HomeFolderChild(
-                                id = "app:${picked.componentName}",
-                                type = HomeItemType.APP,
-                                packageName = picked.packageName,
-                                componentName = picked.componentName,
-                                label = picked.label
-                            )
+                    val fid = mode.removePrefix("folder:")
+                    prefs.addChildToFolder(
+                        fid,
+                        HomeFolderChild(
+                            id = "app:${picked.componentName}",
+                            type = HomeItemType.APP,
+                            packageName = picked.packageName,
+                            componentName = picked.componentName,
+                            label = picked.label
                         )
-                    } else {
-                        val slot = emptySpaceSlot
-                        prefs.addHomeApp(
-                            picked.packageName,
-                            picked.componentName,
-                            picked.label,
-                            page = slot?.page ?: pagerState.currentPage,
-                            row = slot?.row,
-                            col = slot?.col
-                        )
-                        emptySpaceSlot = null
-                    }
+                    )
                     homeItems = prefs.homeItems()
                     addAppMode = null
                 },
@@ -1318,29 +1511,108 @@ private fun HomeScreen(
     }
 }
 
-private fun handleDropFromDrawer(
-    dropped: AppEntry,
-    pos: Offset,
+private fun computeHoverTarget(
+    session: HoverDragSession,
+    homeItems: List<HomeItem>,
     gridBounds: Rect,
     dockBounds: Rect,
     currentPage: Int,
+    prefs: Prefs,
+    density: Density
+): HoverTarget? {
+    val pos = session.fingerPos
+    if (prefs.dockEnabled &&
+        !session.isWidget &&
+        session.colSpan == 1 &&
+        session.rowSpan == 1 &&
+        dockBounds.width > 0f &&
+        dockBounds.height > 0f &&
+        dockBounds.contains(pos)
+    ) {
+        val otherDockCount = homeItems.count { it.isDock && it.id != session.sourceHomeItem?.id }
+        if (otherDockCount < prefs.homeCols) {
+            val slotW = dockBounds.width / prefs.homeCols.coerceAtLeast(1)
+            val totalSlots = otherDockCount + 1
+            val startX = dockBounds.center.x - (slotW * totalSlots) / 2f
+            val insertIdx = ((pos.x - startX) / slotW).toInt().coerceIn(0, otherDockCount)
+            return HoverTarget.Dock(insertIdx)
+        }
+    }
+
+    if (gridBounds.width > 0f && gridBounds.height > 0f && gridBounds.contains(pos)) {
+        val cols = prefs.homeCols.coerceAtLeast(1)
+        val rows = prefs.homeRows.coerceAtLeast(1)
+        val hPadPx = with(density) { 16.dp.toPx() }
+        val vPadPx = with(density) { 4.dp.toPx() }
+        val innerW = (gridBounds.width - hPadPx * 2f).coerceAtLeast(cols.toFloat())
+        val innerH = (gridBounds.height - vPadPx * 2f).coerceAtLeast(rows.toFloat())
+        val cellPx = minOf(innerW / cols, innerH / rows)
+        val originX = gridBounds.left + hPadPx + (innerW - cellPx * cols) / 2f
+        val originY = gridBounds.top + vPadPx + (innerH - cellPx * rows) / 2f
+        val maxCol = (cols - session.colSpan).coerceAtLeast(0)
+        val maxRow = (rows - session.rowSpan).coerceAtLeast(0)
+        val col = ((pos.x - originX) / cellPx - (session.colSpan - 1) * 0.5f)
+            .toInt()
+            .coerceIn(0, maxCol)
+        val row = ((pos.y - originY) / cellPx - (session.rowSpan - 1) * 0.5f)
+            .toInt()
+            .coerceIn(0, maxRow)
+        if (prefs.canPlaceAt(
+                items = homeItems,
+                page = currentPage,
+                row = row,
+                col = col,
+                colSpan = session.colSpan,
+                rowSpan = session.rowSpan,
+                ignoreItemId = session.sourceHomeItem?.id
+            )
+        ) {
+            return HoverTarget.Grid(currentPage, row, col)
+        }
+    }
+    return null
+}
+
+private fun commitHoverPlacement(
+    session: HoverDragSession,
+    target: HoverTarget,
+    homeItems: List<HomeItem>,
     prefs: Prefs
-) {
-    if (prefs.dockEnabled && dockBounds.contains(pos) && dockBounds.width > 0f) {
-        val relX = ((pos.x - dockBounds.left) / dockBounds.width).coerceIn(0f, 0.999f)
-        val col = (relX * prefs.homeCols).toInt().coerceIn(0, prefs.homeCols - 1)
-        prefs.addHomeApp(dropped.packageName, dropped.componentName, dropped.label, col = col, toDock = true)
-        return
+): Boolean {
+    val homeItem = session.sourceHomeItem
+    if (homeItem != null) {
+        return when (target) {
+            is HoverTarget.Dock -> prefs.moveHomeItem(homeItem.id, 0, 0, target.insertIndex, toDock = true)
+            is HoverTarget.Grid -> prefs.moveHomeItem(homeItem.id, target.page, target.row, target.col, toDock = false)
+        }
     }
-    if (gridBounds.contains(pos) && gridBounds.width > 0f && gridBounds.height > 0f) {
-        val col = (((pos.x - gridBounds.left) / gridBounds.width).coerceIn(0f, 0.999f) * prefs.homeCols)
-            .toInt().coerceIn(0, prefs.homeCols - 1)
-        val row = (((pos.y - gridBounds.top) / gridBounds.height).coerceIn(0f, 0.999f) * prefs.homeRows)
-            .toInt().coerceIn(0, prefs.homeRows - 1)
-        prefs.addHomeApp(dropped.packageName, dropped.componentName, dropped.label, page = currentPage, row = row, col = col)
-        return
+    val drawerApp = session.sourceDrawerApp ?: return false
+    val existingId = "app:${drawerApp.componentName}"
+    val existing = homeItems.firstOrNull { it.id == existingId }
+    if (existing != null) {
+        return when (target) {
+            is HoverTarget.Dock -> prefs.moveHomeItem(existing.id, 0, 0, target.insertIndex, toDock = true)
+            is HoverTarget.Grid -> prefs.moveHomeItem(existing.id, target.page, target.row, target.col, toDock = false)
+        }
     }
-    prefs.addHomeApp(dropped.packageName, dropped.componentName, dropped.label, page = currentPage)
+    return when (target) {
+        is HoverTarget.Dock -> prefs.addHomeApp(
+            packageName = drawerApp.packageName,
+            componentName = drawerApp.componentName,
+            label = drawerApp.label,
+            col = target.insertIndex,
+            toDock = true
+        )
+        is HoverTarget.Grid -> prefs.addHomeApp(
+            packageName = drawerApp.packageName,
+            componentName = drawerApp.componentName,
+            label = drawerApp.label,
+            page = target.page,
+            row = target.row,
+            col = target.col,
+            toDock = false
+        )
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -1357,26 +1629,25 @@ private fun HomeCanvasColumn(
     iconShape: Shape,
     accent: Color,
     drawerProgressProvider: () -> Float,
-    movingHomeItem: HomeItem?,
+    hoverSession: HoverDragSession?,
+    hoverTarget: HoverTarget?,
     mergingSourceItem: HomeItem?,
-    editHomeMode: Boolean,
     onGridBounds: (Rect) -> Unit,
     onDockBounds: (Rect) -> Unit,
     onOpenQuickSettings: () -> Unit,
     onOpenDrawer: () -> Unit,
     onSwipeDown: () -> Unit,
     onPinchOverview: () -> Unit,
-    onDoneMode: () -> Unit,
+    onDoneMerge: () -> Unit,
     onLongPressEmpty: (GridSlotTarget) -> Unit,
-    onTapEmptySlot: (Int, Int, Int, Boolean) -> Unit,
     onTapHomeItem: (HomeItem) -> Unit,
-    onLongPressHomeItem: (HomeItem) -> Unit
+    onLongPressHomeItem: (HomeItem) -> Unit,
+    onStartHoverItem: (HomeItem, Offset) -> Unit,
+    onMoveHoverItem: (Offset) -> Unit,
+    onEndHoverItem: (Offset) -> Unit
 ) {
-    val activeModeBanner = when {
-        mergingSourceItem != null -> "Tap another app or folder to combine with ${mergingSourceItem.label}"
-        movingHomeItem != null -> "Tap any slot or folder to place ${movingHomeItem.label}"
-        editHomeMode -> "Tap any item to move, resize, or remove"
-        else -> null
+    val activeModeBanner = mergingSourceItem?.let {
+        "Tap another app or folder to combine with ${it.label}"
     }
 
     Box(
@@ -1389,14 +1660,12 @@ private fun HomeCanvasColumn(
                 scaleX = s
                 scaleY = s
             }
-            .pointerInput(movingHomeItem, mergingSourceItem, editHomeMode) {
+            .pointerInput(hoverSession, mergingSourceItem) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     var triggered = false
                     val startPos = down.position
-                    val blocked = movingHomeItem != null ||
-                        mergingSourceItem != null ||
-                        editHomeMode
+                    val blocked = hoverSession != null || mergingSourceItem != null
                     while (!triggered) {
                         val event = awaitPointerEvent()
                         if (event.changes.count { it.pressed } >= 2) break
@@ -1431,7 +1700,7 @@ private fun HomeCanvasColumn(
             }
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Clean wallpaper top bar: just a subtle top-right menu button (no search bar on Home)
+            // Clean wallpaper top bar: subtle top-right menu button
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1470,7 +1739,7 @@ private fun HomeCanvasColumn(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(activeModeBanner, color = Color.White, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                        TextButton(onClick = onDoneMode) {
+                        TextButton(onClick = onDoneMerge) {
                             Text("Done", color = accent, fontWeight = FontWeight.SemiBold)
                         }
                     }
@@ -1479,6 +1748,7 @@ private fun HomeCanvasColumn(
 
             HorizontalPager(
                 state = pagerState,
+                userScrollEnabled = hoverSession == null,
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
@@ -1511,13 +1781,15 @@ private fun HomeCanvasColumn(
                         iconShape = iconShape,
                         prefs = prefs,
                         accent = accent,
-                        isHighlightMode = movingHomeItem != null || mergingSourceItem != null,
-                        isEditMode = editHomeMode,
-                        selectedMoveId = movingHomeItem?.id ?: mergingSourceItem?.id,
+                        hoverSession = hoverSession,
+                        hoverTargetGrid = (hoverTarget as? HoverTarget.Grid)?.takeIf { it.page == pageIdx },
+                        mergingSourceId = mergingSourceItem?.id,
                         onLongPressEmpty = { r, c -> onLongPressEmpty(GridSlotTarget(pageIdx, r, c)) },
-                        onTapEmptySlot = { r, c -> onTapEmptySlot(pageIdx, r, c, false) },
                         onTapItem = onTapHomeItem,
-                        onLongPressItem = onLongPressHomeItem
+                        onLongPressItem = onLongPressHomeItem,
+                        onStartHoverItem = onStartHoverItem,
+                        onMoveHoverItem = onMoveHoverItem,
+                        onEndHoverItem = onEndHoverItem
                     )
                 }
             }
@@ -1552,10 +1824,7 @@ private fun HomeCanvasColumn(
 
             if (prefs.dockEnabled) {
                 val dockItems = remember(homeItems) { homeItems.filter { it.isDock } }
-                val canDockMovedItem = movingHomeItem != null &&
-                    movingHomeItem.type != HomeItemType.WIDGET &&
-                    movingHomeItem.colSpan == 1 &&
-                    movingHomeItem.rowSpan == 1
+                val hoverDockInsertIdx = (hoverTarget as? HoverTarget.Dock)?.insertIndex
                 HomeDockBar(
                     cols = prefs.homeCols,
                     dockItems = dockItems,
@@ -1565,13 +1834,15 @@ private fun HomeCanvasColumn(
                     iconShape = iconShape,
                     prefs = prefs,
                     accent = accent,
-                    isHighlightMode = canDockMovedItem,
-                    selectedMoveId = movingHomeItem?.id,
+                    hoveringItemId = hoverSession?.sourceHomeItem?.id,
+                    hoverInsertIdx = hoverDockInsertIdx,
                     modifier = Modifier.onGloballyPositioned { onDockBounds(it.boundsInRoot()) },
-                    onTapEmptySlot = { c -> onTapEmptySlot(0, 0, c, true) },
                     onLongPressEmpty = { c -> onLongPressEmpty(GridSlotTarget(pagerState.currentPage, 0, c)) },
                     onTapItem = onTapHomeItem,
                     onLongPressItem = onLongPressHomeItem,
+                    onStartHoverItem = onStartHoverItem,
+                    onMoveHoverItem = onMoveHoverItem,
+                    onEndHoverItem = onEndHoverItem,
                     onOpenDrawer = onOpenDrawer
                 )
             } else {
@@ -1602,47 +1873,49 @@ private fun HomePageGrid(
     iconShape: Shape,
     prefs: Prefs,
     accent: Color,
-    isHighlightMode: Boolean,
-    isEditMode: Boolean,
-    selectedMoveId: String?,
+    hoverSession: HoverDragSession?,
+    hoverTargetGrid: HoverTarget.Grid?,
+    mergingSourceId: String?,
     onLongPressEmpty: (Int, Int) -> Unit,
-    onTapEmptySlot: (Int, Int) -> Unit,
     onTapItem: (HomeItem) -> Unit,
-    onLongPressItem: (HomeItem) -> Unit
+    onLongPressItem: (HomeItem) -> Unit,
+    onStartHoverItem: (HomeItem, Offset) -> Unit,
+    onMoveHoverItem: (Offset) -> Unit,
+    onEndHoverItem: (Offset) -> Unit
 ) {
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .padding(horizontal = 16.dp, vertical = 4.dp)
     ) {
-        val cellW = maxWidth / cols
-        val cellH = maxHeight / rows
+        // 1:1 square base cell (~80-88dp on 360-412dp screens) matching 2x1, 2x2, 4x1, 4x2 spans cleanly
+        val cellSize = minOf(maxWidth / cols.coerceAtLeast(1), maxHeight / rows.coerceAtLeast(1))
+        val originX = (maxWidth - cellSize * cols) / 2f
+        val originY = (maxHeight - cellSize * rows) / 2f
+        val draggingId = hoverSession?.sourceHomeItem?.id
+        val showEmptyOutlines = hoverSession != null
 
-        val highlightAlpha by animateFloatAsState(
-            targetValue = if (isHighlightMode) 0.34f else 0f,
-            animationSpec = fluixTween(prefs, 180),
-            label = "grid_highlight_alpha"
-        )
-
-        // Empty cell touch targets (supports empty-space long-press & slot placement)
+        // Empty cell touch targets & subtle grid hints when hovering
         for (r in 0 until rows) {
             for (c in 0 until cols) {
                 val occupied = pageItems.any { item ->
-                    r >= item.row && r < item.row + item.rowSpan &&
+                    item.id != draggingId &&
+                        r >= item.row && r < item.row + item.rowSpan &&
                         c >= item.col && c < item.col + item.colSpan
                 }
                 if (!occupied) {
                     Box(
                         modifier = Modifier
-                            .offset(x = cellW * c, y = cellH * r)
-                            .size(width = cellW, height = cellH)
-                            .padding(2.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .offset(x = originX + cellSize * c, y = originY + cellSize * r)
+                            .size(width = cellSize, height = cellSize)
+                            .clip(cardShapeForStyle(prefs.iconShape, cellSize.value))
                             .then(
-                                if (highlightAlpha > 0.01f) {
-                                    Modifier
-                                        .background(Color.White.copy(alpha = (highlightAlpha * 0.16f).coerceIn(0f, 1f)))
-                                        .border(1.dp, accent.copy(alpha = highlightAlpha.coerceIn(0f, 1f)), RoundedCornerShape(14.dp))
+                                if (showEmptyOutlines) {
+                                    Modifier.border(
+                                        1.dp,
+                                        Color.White.copy(alpha = 0.12f),
+                                        cardShapeForStyle(prefs.iconShape, cellSize.value)
+                                    )
                                 } else {
                                     Modifier
                                 }
@@ -1650,7 +1923,7 @@ private fun HomePageGrid(
                             .combinedClickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
-                                onClick = { if (isHighlightMode) onTapEmptySlot(r, c) },
+                                onClick = {},
                                 onLongClick = { onLongPressEmpty(r, c) }
                             )
                     )
@@ -1658,30 +1931,46 @@ private fun HomePageGrid(
             }
         }
 
-        // Positioned Home items (Apps, Shortcuts, Multi-cell Folders & Widgets) with dynamic move/resize springs
+        // Exact empty-space target outline under hovered item (colSpan × rowSpan)
+        if (hoverSession != null && hoverTargetGrid != null) {
+            val animTargetX by animateDpAsState(
+                targetValue = originX + cellSize * hoverTargetGrid.col,
+                animationSpec = fluixDpSpring(prefs),
+                label = "hover_target_x"
+            )
+            val animTargetY by animateDpAsState(
+                targetValue = originY + cellSize * hoverTargetGrid.row,
+                animationSpec = fluixDpSpring(prefs),
+                label = "hover_target_y"
+            )
+            val targetMinSide = minOf((cellSize * hoverSession.colSpan).value, (cellSize * hoverSession.rowSpan).value)
+            val targetShape = cardShapeForStyle(prefs.iconShape, targetMinSide)
+            Box(
+                modifier = Modifier
+                    .zIndex(1f)
+                    .offset(x = animTargetX, y = animTargetY)
+                    .size(width = cellSize * hoverSession.colSpan, height = cellSize * hoverSession.rowSpan)
+                    .clip(targetShape)
+                    .background(accent.copy(alpha = 0.18f))
+                    .border(2.dp, accent.copy(alpha = 0.85f), targetShape)
+            )
+        }
+
+        // Positioned Home items (Apps, Shortcuts, Folders & Widgets) with 0dp tile/host padding
         pageItems.forEach { item ->
             key(item.id) {
+                val isHoverHidden = draggingId == item.id
                 val animX by animateDpAsState(
-                    targetValue = cellW * item.col,
+                    targetValue = originX + cellSize * item.col,
                     animationSpec = fluixDpSpring(prefs),
                     label = "tile_x"
                 )
                 val animY by animateDpAsState(
-                    targetValue = cellH * item.row,
+                    targetValue = originY + cellSize * item.row,
                     animationSpec = fluixDpSpring(prefs),
                     label = "tile_y"
                 )
-                val animW by animateDpAsState(
-                    targetValue = cellW * item.colSpan,
-                    animationSpec = fluixDpSpring(prefs),
-                    label = "tile_w"
-                )
-                val animH by animateDpAsState(
-                    targetValue = cellH * item.rowSpan,
-                    animationSpec = fluixDpSpring(prefs),
-                    label = "tile_h"
-                )
-                val isSelected = selectedMoveId == item.id
+                val isMerging = mergingSourceId == item.id
                 HomeGridItemTile(
                     item = item,
                     apps = apps,
@@ -1691,18 +1980,20 @@ private fun HomePageGrid(
                     iconShape = iconShape,
                     prefs = prefs,
                     accent = accent,
-                    cellWidthDp = cellW.value,
-                    cellHeightDp = cellH.value,
-                    isMoveTarget = isHighlightMode,
-                    isEditMode = isEditMode,
-                    isSelectedToMove = isSelected,
+                    cellWidthDp = cellSize.value,
+                    cellHeightDp = cellSize.value,
+                    isMergeHighlight = mergingSourceId != null,
+                    isSelectedForMerge = isMerging,
                     modifier = Modifier
-                        .zIndex(if (isSelected) 2f else 0f)
+                        .zIndex(if (isMerging) 2f else 0f)
                         .offset(x = animX, y = animY)
-                        .size(width = animW, height = animH)
-                        .padding(2.dp),
+                        .size(width = cellSize * item.colSpan, height = cellSize * item.rowSpan)
+                        .graphicsLayer { alpha = if (isHoverHidden) 0f else 1f },
                     onTapItem = { onTapItem(item) },
-                    onLongPressItem = { onLongPressItem(item) }
+                    onLongPressItem = { onLongPressItem(item) },
+                    onStartHover = { pos -> onStartHoverItem(item, pos) },
+                    onMoveHover = onMoveHoverItem,
+                    onEndHover = onEndHoverItem
                 )
             }
         }
@@ -1720,132 +2011,189 @@ private fun HomeDockBar(
     iconShape: Shape,
     prefs: Prefs,
     accent: Color,
-    isHighlightMode: Boolean,
-    selectedMoveId: String?,
+    hoveringItemId: String?,
+    hoverInsertIdx: Int?,
     modifier: Modifier = Modifier,
-    onTapEmptySlot: (Int) -> Unit,
     onLongPressEmpty: (Int) -> Unit,
     onTapItem: (HomeItem) -> Unit,
     onLongPressItem: (HomeItem) -> Unit,
+    onStartHoverItem: (HomeItem, Offset) -> Unit,
+    onMoveHoverItem: (Offset) -> Unit,
+    onEndHoverItem: (Offset) -> Unit,
     onOpenDrawer: () -> Unit
 ) {
+    val sizeScale = prefs.appSizePercent / 100f
+    val dockIconSizeDp = (52f * sizeScale).coerceIn(44f, 68f)
+    val dockBarHeightDp = maxOf(72f, dockIconSizeDp + 20f).dp
+    val invisible = prefs.invisibleDock
+    val dockCardShape = cardShapeForStyle(prefs.iconShape, dockBarHeightDp.value)
+    val dockRimWidth = FluixCardPalette.rimWidthDp(dockBarHeightDp.value)
+
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp)
+            .padding(horizontal = 16.dp)
             .padding(bottom = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         AppsDrawerPill(accent = accent, onClick = onOpenDrawer)
         Spacer(Modifier.height(6.dp))
-        val dockBorderAlpha by animateFloatAsState(
-            targetValue = if (isHighlightMode) 0.42f else 0.12f,
-            animationSpec = fluixTween(prefs, 180),
-            label = "dock_border_alpha"
-        )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(68.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .background(Color.Black.copy(alpha = 0.42f))
-                .border(1.dp, (if (isHighlightMode) accent else Color.White).copy(alpha = dockBorderAlpha.coerceIn(0f, 1f)), RoundedCornerShape(24.dp))
-                .padding(horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            for (c in 0 until cols) {
-                val item = dockItems.firstOrNull { it.col == c }
-                if (item != null) {
+
+        val restingItems = remember(dockItems, hoveringItemId) {
+            dockItems.filterNot { it.id == hoveringItemId }.sortedBy { it.col }
+        }
+        val hasDropGap = hoverInsertIdx != null
+        val totalSlots = (restingItems.size + if (hasDropGap) 1 else 0).coerceAtLeast(1)
+
+        val dockContainerMod = Modifier
+            .fillMaxWidth()
+            .height(dockBarHeightDp)
+            .clip(dockCardShape)
+            .then(
+                if (invisible) {
+                    if (hasDropGap) {
+                        Modifier.background(Color.White.copy(alpha = 0.05f))
+                    } else {
+                        Modifier
+                    }
+                } else {
+                    Modifier
+                        .background(FluixCardPalette.Matte.copy(alpha = 0.92f))
+                        .border(
+                            width = dockRimWidth,
+                            color = if (hasDropGap) accent.copy(alpha = 0.65f) else FluixCardPalette.DarkRim,
+                            shape = dockCardShape
+                        )
+                }
+            )
+            .combinedClickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {},
+                onLongClick = { onLongPressEmpty(restingItems.size) }
+            )
+            .padding(horizontal = 6.dp)
+
+        // Always symmetrical centered slot layout regardless of odd or even item count
+        BoxWithConstraints(modifier = dockContainerMod) {
+            val slotW = maxWidth / cols.coerceAtLeast(1)
+            val startX = (maxWidth - slotW * totalSlots) / 2f
+
+            if (hoverInsertIdx != null) {
+                val safeGapIdx = hoverInsertIdx.coerceIn(0, restingItems.size)
+                val gapX by animateDpAsState(
+                    targetValue = startX + slotW * safeGapIdx,
+                    animationSpec = fluixDpSpring(prefs),
+                    label = "dock_gap_x"
+                )
+                Box(
+                    modifier = Modifier
+                        .offset(x = gapX)
+                        .size(width = slotW, height = dockBarHeightDp)
+                        .padding(vertical = 8.dp, horizontal = 4.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(accent.copy(alpha = 0.18f))
+                        .border(1.5.dp, accent.copy(alpha = 0.85f), RoundedCornerShape(14.dp))
+                )
+            }
+
+            restingItems.forEachIndexed { idx, item ->
+                key(item.id) {
+                    val visualIdx = if (hoverInsertIdx != null && idx >= hoverInsertIdx) idx + 1 else idx
+                    val animX by animateDpAsState(
+                        targetValue = startX + slotW * visualIdx,
+                        animationSpec = fluixDpSpring(prefs),
+                        label = "dock_sym_x"
+                    )
                     val bmp = resolveHomeItemBitmap(item, apps, shortcutIcons)
                     val badge = computeItemBadge(item, badgeCounts, prefs)
-                    val selected = selectedMoveId == item.id
-                    val interaction = remember { MutableInteractionSource() }
-                    val pressed by interaction.collectIsPressedAsState()
+                    val coordsHolder = remember { CoordinatesHolder() }
+                    var isPressed by remember { mutableStateOf(false) }
                     val itemScale by animateFloatAsState(
-                        targetValue = if (pressed) 0.90f else if (selected) 1.08f else 1f,
+                        targetValue = if (isPressed) 0.90f else 1f,
                         animationSpec = fluixFloatSpring(prefs),
                         label = "dock_item_scale"
                     )
+
+                    fun resolveRootPos(local: Offset): Offset =
+                        coordsHolder.coords?.takeIf { it.isAttached }?.localToRoot(local) ?: local
+
                     Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .fillMaxSize()
-                            .zIndex(if (selected) 2f else 0f)
+                            .offset(x = animX)
+                            .size(width = slotW, height = dockBarHeightDp)
+                            .onGloballyPositioned { coordsHolder.coords = it }
                             .graphicsLayer {
                                 scaleX = itemScale
                                 scaleY = itemScale
                             }
-                            .clip(RoundedCornerShape(16.dp))
-                            .then(
-                                when {
-                                    selected -> Modifier
-                                        .background(accent.copy(alpha = 0.14f))
-                                        .border(1.5.dp, accent, RoundedCornerShape(16.dp))
-                                    isHighlightMode -> Modifier.border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(16.dp))
-                                    else -> Modifier
+                            .pointerInput(item.id) {
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    isPressed = true
+                                    val longPress = awaitLongPressOrCancellation(down.id)
+                                    if (longPress == null) {
+                                        isPressed = false
+                                        val upChange = currentEvent.changes.firstOrNull()
+                                        if (upChange != null && !upChange.pressed &&
+                                            (upChange.position - down.position).getDistance() < 20f
+                                        ) {
+                                            onTapItem(item)
+                                        }
+                                        return@awaitEachGesture
+                                    }
+                                    var startedHover = false
+                                    val startPos = longPress.position
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes.firstOrNull { it.id == down.id }
+                                            ?: event.changes.firstOrNull()
+                                            ?: break
+                                        if (!change.pressed) {
+                                            isPressed = false
+                                            if (startedHover) {
+                                                onEndHoverItem(resolveRootPos(change.position))
+                                            } else {
+                                                onLongPressItem(item)
+                                            }
+                                            break
+                                        }
+                                        val dist = (change.position - startPos).getDistance()
+                                        if (!startedHover && dist > 16f) {
+                                            startedHover = true
+                                            change.consume()
+                                            onStartHoverItem(item, resolveRootPos(change.position))
+                                        } else if (startedHover) {
+                                            change.consume()
+                                            onMoveHoverItem(resolveRootPos(change.position))
+                                        }
+                                    }
                                 }
-                            )
-                            .combinedClickable(
-                                interactionSource = interaction,
-                                indication = null,
-                                onClick = { onTapItem(item) },
-                                onLongClick = { onLongPressItem(item) }
-                            ),
+                            },
                         contentAlignment = Alignment.Center
                     ) {
+                        val dockItemShape = shapeForIcon(prefs.iconShape, dockIconSizeDp.dp)
                         if (item.type == HomeItemType.FOLDER) {
                             FolderIconPreview(
                                 folder = item,
                                 apps = apps,
                                 shortcutIcons = shortcutIcons,
-                                iconShape = iconShape,
+                                iconShape = dockItemShape,
                                 badgeCount = badge,
                                 accent = accent,
-                                sizeDp = 46
+                                sizeDp = dockIconSizeDp
                             )
                         } else {
                             BadgedHomeIcon(
                                 bitmap = bmp,
                                 label = item.label,
-                                iconShape = iconShape,
+                                iconShape = dockItemShape,
                                 badgeCount = badge,
                                 accent = accent,
-                                sizeDp = 46
+                                sizeDp = dockIconSizeDp
                             )
                         }
                     }
-                } else {
-                    val emptyScale by animateFloatAsState(
-                        targetValue = if (isHighlightMode) 0.96f else 1f,
-                        animationSpec = fluixFloatSpring(prefs),
-                        label = "dock_empty_scale"
-                    )
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(50.dp)
-                            .graphicsLayer {
-                                scaleX = emptyScale
-                                scaleY = emptyScale
-                            }
-                            .clip(RoundedCornerShape(14.dp))
-                            .then(
-                                if (isHighlightMode) {
-                                    Modifier
-                                        .background(accent.copy(alpha = 0.08f))
-                                        .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
-                                } else {
-                                    Modifier
-                                }
-                            )
-                            .combinedClickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = { if (isHighlightMode) onTapEmptySlot(c) },
-                                onLongClick = { onLongPressEmpty(c) }
-                            )
-                    )
                 }
             }
         }
@@ -1882,41 +2230,67 @@ private fun HomeGridItemTile(
     accent: Color,
     cellWidthDp: Float,
     cellHeightDp: Float,
-    isMoveTarget: Boolean,
-    isEditMode: Boolean,
-    isSelectedToMove: Boolean,
+    isMergeHighlight: Boolean,
+    isSelectedForMerge: Boolean,
     modifier: Modifier = Modifier,
     onTapItem: () -> Unit,
-    onLongPressItem: () -> Unit
+    onLongPressItem: () -> Unit,
+    onStartHover: (Offset) -> Unit,
+    onMoveHover: (Offset) -> Unit,
+    onEndHover: (Offset) -> Unit
 ) {
     val context = LocalContext.current
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
+    val coordsHolder = remember { CoordinatesHolder() }
+    var isPressed by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.92f else if (isSelectedToMove) 1.08f else 1f,
+        targetValue = if (isPressed) 0.92f else if (isSelectedForMerge) 1.08f else 1f,
         animationSpec = fluixFloatSpring(prefs),
         label = "slot_scale"
     )
     val badge = computeItemBadge(item, badgeCounts, prefs)
+    val scaledIconDp = 58f * (prefs.appSizePercent / 100f)
+    val tileIconShape = remember(prefs.iconShape, scaledIconDp) {
+        shapeForIcon(prefs.iconShape, scaledIconDp.dp)
+    }
 
-    val isWidgetLive = item.type == HomeItemType.WIDGET && !isMoveTarget && !isEditMode
+    val info = remember(item.appWidgetId, item.type) {
+        if (item.type != HomeItemType.WIDGET || item.appWidgetId == -1) null
+        else runCatching { AppWidgetManager.getInstance(context).getAppWidgetInfo(item.appWidgetId) }.getOrNull()
+    }
+    val isWidgetLive = item.type == HomeItemType.WIDGET && info != null && !isMergeHighlight
+
+    fun resolveRootPos(local: Offset): Offset =
+        coordsHolder.coords?.takeIf { it.isAttached }?.localToRoot(local) ?: local
+
+    val isMultiCellOrWidget = item.colSpan > 1 || item.rowSpan > 1 || item.type == HomeItemType.WIDGET
+    val minTileSideDp = minOf(cellWidthDp * item.colSpan, cellHeightDp * item.rowSpan).coerceAtLeast(48f)
+    val multiCardShape = cardShapeForStyle(prefs.iconShape, minTileSideDp)
+    val rimWidth = FluixCardPalette.rimWidthDp(minTileSideDp)
+
     Box(
         modifier = modifier
+            .onGloballyPositioned { coordsHolder.coords = it }
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
-            .clip(RoundedCornerShape(14.dp))
             .then(
-                if (isSelectedToMove) {
+                if (isMultiCellOrWidget || isSelectedForMerge || isMergeHighlight) {
+                    Modifier.clip(multiCardShape)
+                } else {
+                    Modifier
+                }
+            )
+            .then(
+                if (isSelectedForMerge) {
                     Modifier
                         .background(accent.copy(alpha = 0.14f))
-                        .border(1.5.dp, accent, RoundedCornerShape(14.dp))
-                } else if (isMoveTarget || isEditMode) {
+                        .border(1.5.dp, accent, multiCardShape)
+                } else if (isMergeHighlight) {
                     Modifier.border(
                         width = 1.dp,
                         color = Color.White.copy(alpha = 0.22f),
-                        shape = RoundedCornerShape(14.dp)
+                        shape = multiCardShape
                     )
                 } else {
                     Modifier
@@ -1926,33 +2300,87 @@ private fun HomeGridItemTile(
                 if (isWidgetLive) {
                     Modifier
                 } else {
-                    Modifier.combinedClickable(
-                        interactionSource = interaction,
-                        indication = null,
-                        onClick = onTapItem,
-                        onLongClick = onLongPressItem
-                    )
+                    Modifier.pointerInput(item.id) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            isPressed = true
+                            val longPress = awaitLongPressOrCancellation(down.id)
+                            if (longPress == null) {
+                                isPressed = false
+                                val upChange = currentEvent.changes.firstOrNull()
+                                if (upChange != null && !upChange.pressed &&
+                                    (upChange.position - down.position).getDistance() < 20f
+                                ) {
+                                    onTapItem()
+                                }
+                                return@awaitEachGesture
+                            }
+                            var startedHover = false
+                            val startPos = longPress.position
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                    ?: event.changes.firstOrNull()
+                                    ?: break
+                                if (!change.pressed) {
+                                    isPressed = false
+                                    if (startedHover) {
+                                        onEndHover(resolveRootPos(change.position))
+                                    } else {
+                                        onLongPressItem()
+                                    }
+                                    break
+                                }
+                                val dist = (change.position - startPos).getDistance()
+                                if (!startedHover && dist > 16f) {
+                                    startedHover = true
+                                    change.consume()
+                                    onStartHover(resolveRootPos(change.position))
+                                } else if (startedHover) {
+                                    change.consume()
+                                    onMoveHover(resolveRootPos(change.position))
+                                }
+                            }
+                        }
+                    }
                 }
             ),
-        contentAlignment = if (item.colSpan > 1 || item.rowSpan > 1 || item.type == HomeItemType.WIDGET) {
-            Alignment.Center
-        } else {
-            Alignment.TopCenter
-        }
+        contentAlignment = if (isMultiCellOrWidget) Alignment.Center else Alignment.TopCenter
     ) {
         val itemBitmap = remember(item.id, item.customIconPath, item.colSpan, item.rowSpan, apps, shortcutIcons) {
             resolveHomeItemBitmap(item, apps, shortcutIcons)
         }
         when (item.type) {
             HomeItemType.WIDGET -> {
-                val info = remember(item.appWidgetId) {
-                    if (item.appWidgetId == -1) null
-                    else runCatching { AppWidgetManager.getInstance(context).getAppWidgetInfo(item.appWidgetId) }.getOrNull()
-                }
                 if (info != null) {
                     val wDp = (cellWidthDp * item.colSpan).roundToInt().coerceAtLeast(48)
                     val hDp = (cellHeightDp * item.rowSpan).roundToInt().coerceAtLeast(48)
-                    Box(modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp))) {
+                    val widgetCardShape = cardShapeForStyle(prefs.iconShape, minOf(wDp, hDp).toFloat())
+                    val awm = remember(context) { AppWidgetManager.getInstance(context) }
+
+                    fun pushWidgetBounds(view: AppWidgetHostView) {
+                        view.setPadding(0, 0, 0, 0)
+                        val sizeBundle = Bundle().apply {
+                            putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, wDp)
+                            putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, hDp)
+                            putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, wDp)
+                            putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, hDp)
+                        }
+                        runCatching { awm.updateAppWidgetOptions(item.appWidgetId, sizeBundle) }
+                        runCatching {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                view.updateAppWidgetSize(
+                                    sizeBundle,
+                                    listOf(SizeF(wDp.toFloat(), hDp.toFloat()))
+                                )
+                            } else {
+                                @Suppress("DEPRECATION")
+                                view.updateAppWidgetSize(sizeBundle, wDp, hDp, wDp, hDp)
+                            }
+                        }
+                    }
+
+                    Box(modifier = Modifier.fillMaxSize().clip(widgetCardShape)) {
                         key(item.id, item.colSpan, item.rowSpan) {
                             AndroidView(
                                 factory = { ctx ->
@@ -1961,40 +2389,15 @@ private fun HomeGridItemTile(
                                             ViewGroup.LayoutParams.MATCH_PARENT,
                                             ViewGroup.LayoutParams.MATCH_PARENT
                                         )
-                                        val sizeBundle = Bundle().apply {
-                                            putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, wDp)
-                                            putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, hDp)
-                                            putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, wDp)
-                                            putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, hDp)
-                                        }
-                                        runCatching { updateAppWidgetSize(sizeBundle, wDp, hDp, wDp, hDp) }
+                                        setPadding(0, 0, 0, 0)
+                                        pushWidgetBounds(this)
                                     }
                                 },
                                 update = { view ->
-                                    val sizeBundle = Bundle().apply {
-                                        putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, wDp)
-                                        putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, hDp)
-                                        putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, wDp)
-                                        putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, hDp)
-                                    }
-                                    runCatching {
-                                        view.updateAppWidgetSize(sizeBundle, wDp, hDp, wDp, hDp)
-                                    }
+                                    pushWidgetBounds(view)
                                     view.requestLayout()
                                 },
                                 modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                        if (isMoveTarget || isEditMode) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .combinedClickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null,
-                                        onClick = onTapItem,
-                                        onLongClick = onLongPressItem
-                                    )
                             )
                         }
                     }
@@ -2003,8 +2406,7 @@ private fun HomeGridItemTile(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(2.dp)
-                            .clip(RoundedCornerShape(18.dp)),
+                            .clip(multiCardShape),
                         contentAlignment = Alignment.Center
                     ) {
                         if (wgImg != null) {
@@ -2013,14 +2415,14 @@ private fun HomeGridItemTile(
                                 contentDescription = item.label,
                                 contentScale = ContentScale.Crop,
                                 filterQuality = FilterQuality.High,
-                                modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(18.dp))
+                                modifier = Modifier.fillMaxSize().clip(multiCardShape)
                             )
                         } else {
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .background(Color(0xFF22222A))
-                                    .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(18.dp)),
+                                    .background(FluixCardPalette.Matte)
+                                    .border(rimWidth, FluixCardPalette.DarkRim, multiCardShape),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(item.label.take(2).uppercase(), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
@@ -2028,22 +2430,23 @@ private fun HomeGridItemTile(
                         }
                     }
                 } else {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp, start = 2.dp, end = 2.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            BadgedHomeIcon(
-                                bitmap = itemBitmap,
-                                label = item.label,
-                                iconShape = iconShape,
-                                badgeCount = badge,
-                                accent = accent,
-                                sizeDp = 50
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            HomeLabelText(item.label.ifBlank { item.packageName })
-                        }
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        BadgedHomeIcon(
+                            bitmap = itemBitmap,
+                            label = item.label,
+                            iconShape = tileIconShape,
+                            badgeCount = badge,
+                            accent = accent,
+                            sizeDp = scaledIconDp
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        HomeLabelText(
+                            text = item.label.ifBlank { item.packageName },
+                            modifier = Modifier.padding(bottom = 4.dp)
+                        )
                     }
                 }
             }
@@ -2053,26 +2456,31 @@ private fun HomeGridItemTile(
                         folder = item,
                         apps = apps,
                         shortcutIcons = shortcutIcons,
-                        iconShape = iconShape,
+                        iconShape = tileIconShape,
+                        cardShape = multiCardShape,
+                        rimWidth = rimWidth,
                         badgeCount = badge,
                         accent = accent
                     )
                 } else {
                     Column(
-                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp, start = 2.dp, end = 2.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         FolderIconPreview(
                             folder = item,
                             apps = apps,
                             shortcutIcons = shortcutIcons,
-                            iconShape = iconShape,
+                            iconShape = tileIconShape,
                             badgeCount = badge,
                             accent = accent,
-                            sizeDp = 50
+                            sizeDp = scaledIconDp
                         )
-                        Spacer(Modifier.height(4.dp))
-                        HomeLabelText(item.label.ifBlank { "Folder" })
+                        Spacer(Modifier.height(2.dp))
+                        HomeLabelText(
+                            text = item.label.ifBlank { "Folder" },
+                            modifier = Modifier.padding(bottom = 4.dp)
+                        )
                     }
                 }
             }
@@ -2082,8 +2490,7 @@ private fun HomeGridItemTile(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(2.dp)
-                            .clip(RoundedCornerShape(18.dp)),
+                            .clip(multiCardShape),
                         contentAlignment = Alignment.Center
                     ) {
                         if (scBitmap != null) {
@@ -2094,14 +2501,14 @@ private fun HomeGridItemTile(
                                 filterQuality = FilterQuality.High,
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .clip(RoundedCornerShape(18.dp))
+                                    .clip(multiCardShape)
                             )
                         } else {
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .background(Color(0xFF22222A))
-                                    .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(18.dp)),
+                                    .background(FluixCardPalette.Matte)
+                                    .border(rimWidth, FluixCardPalette.DarkRim, multiCardShape),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
@@ -2133,20 +2540,24 @@ private fun HomeGridItemTile(
                         }
                     }
                 } else {
+                    // Frame-perfect 1×1 parity for system apps & unbadged shortcuts (0dp root padding, 58dp fitCenter icon, 2dp/4dp label margins)
                     Column(
-                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp, start = 2.dp, end = 2.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         BadgedHomeIcon(
                             bitmap = itemBitmap,
                             label = item.label,
-                            iconShape = iconShape,
+                            iconShape = tileIconShape,
                             badgeCount = badge,
                             accent = accent,
-                            sizeDp = 50
+                            sizeDp = scaledIconDp
                         )
-                        Spacer(Modifier.height(4.dp))
-                        HomeLabelText(item.label.ifBlank { item.packageName })
+                        Spacer(Modifier.height(2.dp))
+                        HomeLabelText(
+                            text = item.label.ifBlank { item.packageName },
+                            modifier = Modifier.padding(bottom = 4.dp)
+                        )
                     }
                 }
             }
@@ -2168,7 +2579,11 @@ private fun computeItemBadge(
 }
 
 @Composable
-private fun HomeLabelText(text: String) {
+private fun HomeLabelText(
+    text: String,
+    modifier: Modifier = Modifier
+) {
+    val density = LocalDensity.current
     Text(
         text = text,
         color = Color.White,
@@ -2176,8 +2591,15 @@ private fun HomeLabelText(text: String) {
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         textAlign = TextAlign.Center,
+        modifier = modifier,
         style = TextStyle(
-            shadow = Shadow(color = Color.Black.copy(alpha = 0.85f), offset = Offset(0f, 1.5f), blurRadius = 4f)
+            letterSpacing = (-0.02).em,
+            platformStyle = PlatformTextStyle(includeFontPadding = false),
+            shadow = Shadow(
+                color = Color(0xE6000000),
+                offset = Offset(0f, with(density) { 1.dp.toPx() }),
+                blurRadius = with(density) { 3.dp.toPx() }
+            )
         )
     )
 }
@@ -2189,26 +2611,28 @@ private fun BadgedHomeIcon(
     iconShape: Shape,
     badgeCount: Int,
     accent: Color,
-    sizeDp: Int
+    sizeDp: Float
 ) {
     val imageBitmap = remember(bitmap) { bitmap?.asImageBitmap() }
     val badgeTextColor = if (accent.luminance() > 0.78f) Color.Black else Color.White
-    Box {
+    Box(
+        modifier = Modifier.requiredSize(sizeDp.dp)
+    ) {
         if (imageBitmap != null) {
             Image(
                 bitmap = imageBitmap,
                 contentDescription = label,
-                contentScale = ContentScale.Crop,
+                contentScale = ContentScale.Fit,
                 filterQuality = FilterQuality.High,
-                modifier = Modifier.size(sizeDp.dp).clip(iconShape)
+                modifier = Modifier.fillMaxSize().clip(iconShape)
             )
         } else {
             Box(
                 modifier = Modifier
-                    .size(sizeDp.dp)
+                    .fillMaxSize()
                     .clip(iconShape)
-                    .background(Color(0xFF22222A))
-                    .border(1.dp, Color.White.copy(alpha = 0.2f), iconShape),
+                    .background(FluixCardPalette.Matte)
+                    .border(1.dp, FluixCardPalette.DarkRim, iconShape),
                 contentAlignment = Alignment.Center
             ) {
                 Text(label.take(2).uppercase(), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -2243,16 +2667,18 @@ private fun FolderIconPreview(
     iconShape: Shape,
     badgeCount: Int,
     accent: Color,
-    sizeDp: Int
+    sizeDp: Float
 ) {
     val previewChildren = folder.children.take(4)
-    Box {
+    Box(
+        modifier = Modifier.requiredSize(sizeDp.dp)
+    ) {
         Box(
             modifier = Modifier
-                .size(sizeDp.dp)
+                .fillMaxSize()
                 .clip(iconShape)
-                .background(Color.White.copy(alpha = 0.16f))
-                .border(1.dp, Color.White.copy(alpha = 0.22f), iconShape)
+                .background(FluixCardPalette.Matte.copy(alpha = 0.85f))
+                .border(1.dp, FluixCardPalette.DarkRim, iconShape)
                 .padding(5.dp)
         ) {
             Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -2269,7 +2695,7 @@ private fun FolderIconPreview(
                                     Image(
                                         bitmap = childImg,
                                         contentDescription = child.label,
-                                        contentScale = ContentScale.Crop,
+                                        contentScale = ContentScale.Fit,
                                         modifier = Modifier.fillMaxSize().clip(CircleShape)
                                     )
                                 }
@@ -2298,17 +2724,19 @@ private fun ExpandedFolderTile(
     apps: List<AppEntry>,
     shortcutIcons: Map<String, Bitmap>,
     iconShape: Shape,
+    cardShape: Shape,
+    rimWidth: Dp,
     badgeCount: Int,
     accent: Color
 ) {
     val preview = folder.children.take((folder.colSpan * 3).coerceIn(3, 9))
     val cols = (folder.colSpan * 2).coerceIn(2, 4)
     Surface(
-        color = Color.Black.copy(alpha = 0.55f),
-        shape = RoundedCornerShape(20.dp),
+        color = FluixCardPalette.Matte,
+        shape = cardShape,
         modifier = Modifier
             .fillMaxSize()
-            .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(20.dp))
+            .border(rimWidth, FluixCardPalette.DarkRim, cardShape)
     ) {
         Column(modifier = Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.SpaceBetween) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -2329,7 +2757,7 @@ private fun ExpandedFolderTile(
                                 Image(
                                     bitmap = childImg,
                                     contentDescription = child.label,
-                                    contentScale = ContentScale.Crop,
+                                    contentScale = ContentScale.Fit,
                                     modifier = Modifier.size(28.dp).clip(iconShape)
                                 )
                             }
@@ -2756,7 +3184,7 @@ private fun AppGridRow(
                         iconShape = iconShape,
                         badgeCount = badge,
                         accent = Color.White,
-                        sizeDp = 48
+                        sizeDp = (48f * (prefs.appSizePercent / 100f)).coerceAtMost(84f)
                     )
                     Spacer(Modifier.height(5.dp))
                     Text(

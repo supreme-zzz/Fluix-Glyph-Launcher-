@@ -32,19 +32,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AddToHomeScreen
-import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreateNewFolder
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Dock
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.OpenInNew
-import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material.icons.filled.Widgets
@@ -54,11 +52,14 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -87,9 +88,6 @@ import androidx.compose.ui.unit.sp
 fun QuickSettingsOverlay(
     prefs: Prefs,
     accent: Color,
-    canEditHome: Boolean,
-    editHomeMode: Boolean,
-    onToggleEditHome: () -> Unit,
     onTriggerDecipher: () -> Unit,
     onOpenWallpaper: () -> Unit,
     onOpenMainMenu: () -> Unit,
@@ -133,11 +131,6 @@ fun QuickSettingsOverlay(
             Column(modifier = Modifier.padding(6.dp)) {
                 QuickMenuItem("Decipher", onClick = onTriggerDecipher)
                 QuickMenuItem("Wallpaper", onClick = onOpenWallpaper)
-                if (canEditHome) {
-                    QuickMenuItem(if (editHomeMode) "Finish editing Home" else "Edit Home layout") {
-                        onToggleEditHome()
-                    }
-                }
                 HorizontalDivider(color = Color.White.copy(alpha = 0.1f), modifier = Modifier.padding(vertical = 4.dp))
                 QuickMenuItem("Fluix settings", textColor = accent, onClick = onOpenMainMenu)
             }
@@ -157,11 +150,9 @@ fun EmptySpaceMenuSheet(
     onRemovePage: () -> Unit,
     onOpenWallpaper: () -> Unit,
     onOpenWidgets: () -> Unit,
-    onOpenAddApp: () -> Unit,
     onCreateFolder: () -> Unit,
     onOpenOverview: () -> Unit,
     onOpenRecents: () -> Unit,
-    onEditLayout: () -> Unit,
     onOpenSettings: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -237,14 +228,12 @@ fun EmptySpaceMenuSheet(
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     EmptyMenuTile(Icons.Default.Wallpaper, "Wallpaper", accent, Modifier.weight(1f), onOpenWallpaper)
                     EmptyMenuTile(Icons.Default.Widgets, "Widgets", accent, Modifier.weight(1f), onOpenWidgets)
-                    EmptyMenuTile(Icons.Default.AddToHomeScreen, "Add App", accent, Modifier.weight(1f), onOpenAddApp)
                     EmptyMenuTile(Icons.Default.CreateNewFolder, "Folder", accent, Modifier.weight(1f), onCreateFolder)
                 }
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     EmptyMenuTile(Icons.Default.GridView, "Pages", accent, Modifier.weight(1f), onOpenOverview)
                     EmptyMenuTile(Icons.Default.History, "Recents", accent, Modifier.weight(1f), onOpenRecents)
-                    EmptyMenuTile(Icons.Default.OpenWith, "Arrange", accent, Modifier.weight(1f), onEditLayout)
                     EmptyMenuTile(Icons.Default.Tune, "Settings", accent, Modifier.weight(1f), onOpenSettings)
                 }
 
@@ -296,14 +285,10 @@ private fun EmptyMenuTile(
 @Composable
 fun DrawerAppActionSheet(
     app: AppEntry,
-    onHome: Boolean,
-    onDock: Boolean,
     prefs: Prefs,
     accent: Color,
     iconShape: Shape,
     onOpenApp: () -> Unit,
-    onToggleHome: () -> Unit,
-    onToggleDock: () -> Unit,
     onLaunchShortcut: (ShortcutOption) -> Unit,
     onPinShortcut: (ShortcutOption) -> Unit,
     onOpenAppInfo: () -> Unit,
@@ -432,31 +417,21 @@ fun DrawerAppActionSheet(
                 }
 
                 Spacer(Modifier.height(14.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = onToggleHome,
-                        colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = primaryBtnTint),
-                        shape = RoundedCornerShape(999.dp),
-                        modifier = Modifier.weight(1f).height(44.dp)
-                    ) {
-                        Icon(if (onHome) Icons.Default.DeleteOutline else Icons.Default.AddToHomeScreen, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.size(6.dp))
-                        Text(if (onHome) "Remove Home" else "Add to Home", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    }
-                    SheetSecondaryButton(
-                        icon = Icons.Default.Dock,
-                        label = if (onDock) "Undock" else "Dock",
-                        modifier = Modifier.weight(0.75f),
-                        onClick = onToggleDock
-                    )
-                }
+                Text(
+                    "Hold & drag any app icon onto an empty Home or Dock spot to place.",
+                    color = Color(0xFF9A9AA6),
+                    fontSize = 12.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
 
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(12.dp))
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    ActionPill(Icons.Default.OpenInNew, "Open", onOpenApp, accent)
                     ActionPill(Icons.Default.Info, "App info", onOpenAppInfo)
                     if (app.packageName != context.packageName) {
                         ActionPill(Icons.Default.DeleteOutline, "Uninstall", onUninstall, Color(0xFFF87171))
@@ -496,11 +471,11 @@ fun HomeItemActionSheet(
     prefs: Prefs,
     accent: Color,
     iconShape: Shape,
-    onMove: () -> Unit,
-    onToggleDock: () -> Unit,
+    onAppSizeChanged: (Int) -> Unit,
+    onEditIcon: () -> Unit,
+    onResetIcon: () -> Unit,
     onCreateFolderFromItem: () -> Unit,
     onOpenFolder: () -> Unit,
-    onResize: (Int, Int) -> Unit,
     onOpenAppInfo: () -> Unit,
     onUninstall: () -> Unit,
     onRemove: () -> Unit,
@@ -508,6 +483,7 @@ fun HomeItemActionSheet(
 ) {
     val context = LocalContext.current
     val anim = remember(item.id) { Animatable(0f) }
+    var appSizePct by remember { mutableIntStateOf(prefs.appSizePercent) }
     LaunchedEffect(item.id) { anim.animateTo(1f, fluixFloatSpring(prefs)) }
 
     Box(
@@ -552,69 +528,87 @@ fun HomeItemActionSheet(
                     Image(
                         bitmap = previewImage,
                         contentDescription = item.label,
-                        contentScale = ContentScale.Crop,
+                        contentScale = ContentScale.Fit,
                         filterQuality = FilterQuality.High,
-                        modifier = Modifier.size(56.dp).clip(iconShape)
+                        modifier = Modifier.size(58.dp).clip(iconShape)
                     )
                     Spacer(Modifier.height(8.dp))
                 }
                 Text(item.label.ifBlank { "Item" }, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    if (item.isDock) "Dock · Slot ${item.col + 1}"
-                    else "Page ${item.page + 1} · Row ${item.row + 1}, Col ${item.col + 1} · ${item.colSpan}×${item.rowSpan}",
+                    if (item.isDock) "Dock · Position ${item.col + 1} · Hold & drag to place"
+                    else "Page ${item.page + 1} · Grid ${item.colSpan}×${item.rowSpan} · Hold & drag to place",
                     color = Color(0xFF9A9AA6),
-                    fontSize = 12.sp
+                    fontSize = 12.sp,
+                    textAlign = TextAlign.Center
                 )
 
-                if (!item.isDock) {
-                    Spacer(Modifier.height(12.dp))
-                    val maxC = if (item.type == HomeItemType.FOLDER) 3.coerceAtMost(prefs.homeCols) else prefs.homeCols
-                    val maxR = if (item.type == HomeItemType.FOLDER) 3.coerceAtMost(prefs.homeRows) else prefs.homeRows
+                Spacer(Modifier.height(14.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color(0xFF1F1F27))
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color(0xFF1F1F27))
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(Icons.Default.AspectRatio, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
-                            Text("Size ${item.colSpan}×${item.rowSpan}", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text("App Size", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("${appSizePct}%", color = accent, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            if (appSizePct != 100) {
+                                Text(
+                                    "Reset",
+                                    color = Color(0xFFD4D4DC),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color(0xFF2B2B35))
+                                        .clickable {
+                                            appSizePct = 100
+                                            onAppSizeChanged(100)
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            SizeAdjustChip("-W") { onResize((item.colSpan - 1).coerceAtLeast(1), item.rowSpan) }
-                            SizeAdjustChip("+W") { onResize((item.colSpan + 1).coerceAtMost(maxC), item.rowSpan) }
-                            SizeAdjustChip("-H") { onResize(item.colSpan, (item.rowSpan - 1).coerceAtLeast(1)) }
-                            SizeAdjustChip("+H") { onResize(item.colSpan, (item.rowSpan + 1).coerceAtMost(maxR)) }
-                        }
+                    }
+                    Slider(
+                        value = appSizePct.toFloat(),
+                        onValueChange = { next ->
+                            val snapped = kotlin.math.round(next).toInt().coerceIn(85, 200)
+                            appSizePct = snapped
+                            onAppSizeChanged(snapped)
+                        },
+                        valueRange = 85f..200f,
+                        colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("85%", color = Color(0xFF9A9AA6), fontSize = 10.sp)
+                        Text("200%", color = Color(0xFF9A9AA6), fontSize = 10.sp)
                     }
                 }
 
                 Spacer(Modifier.height(14.dp))
-                val moveTextTint = if (accent.luminance() > 0.78f) Color.Black else Color.White
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(
-                        onClick = onMove,
-                        colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = moveTextTint),
-                        shape = RoundedCornerShape(999.dp),
-                        modifier = Modifier.weight(1f).height(46.dp)
-                    ) {
-                        Icon(Icons.Default.OpenWith, contentDescription = null, modifier = Modifier.size(17.dp))
-                        Spacer(Modifier.size(6.dp))
-                        Text("Move", fontWeight = FontWeight.Bold)
-                    }
-                    Button(
-                        onClick = onRemove,
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF272730), contentColor = Color.White),
-                        shape = RoundedCornerShape(999.dp),
-                        modifier = Modifier.weight(1f).height(46.dp)
-                    ) {
-                        Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(17.dp))
-                        Spacer(Modifier.size(6.dp))
-                        Text("Remove", fontWeight = FontWeight.SemiBold)
-                    }
+                Button(
+                    onClick = onRemove,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF272730), contentColor = Color.White),
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.fillMaxWidth().height(46.dp)
+                ) {
+                    Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text("Remove from Home", fontWeight = FontWeight.SemiBold)
                 }
 
                 Spacer(Modifier.height(10.dp))
@@ -623,12 +617,11 @@ fun HomeItemActionSheet(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (item.type != HomeItemType.WIDGET && item.colSpan == 1 && item.rowSpan == 1) {
-                        ActionPill(
-                            icon = if (item.isDock) Icons.Default.Home else Icons.Default.Dock,
-                            label = if (item.isDock) "Move to Home" else "Move to Dock",
-                            onClick = onToggleDock
-                        )
+                    if (item.type != HomeItemType.WIDGET) {
+                        ActionPill(Icons.Default.Image, "Edit icon", onEditIcon, accent)
+                        if (item.customIconPath.isNotBlank()) {
+                            ActionPill(Icons.Default.Refresh, "Reset icon", onResetIcon)
+                        }
                     }
                     if (item.type == HomeItemType.FOLDER) {
                         ActionPill(Icons.Default.OpenInNew, "Open folder", onOpenFolder)
@@ -649,21 +642,6 @@ fun HomeItemActionSheet(
 }
 
 @Composable
-private fun SizeAdjustChip(label: String, onClick: () -> Unit) {
-    Text(
-        text = label,
-        color = Color.White,
-        fontSize = 11.sp,
-        fontWeight = FontWeight.SemiBold,
-        modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(Color(0xFF2D2D38))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 5.dp)
-    )
-}
-
-@Composable
 fun FolderPopupOverlay(
     folder: HomeItem,
     apps: List<AppEntry>,
@@ -676,7 +654,6 @@ fun FolderPopupOverlay(
     onLaunchChild: (HomeFolderChild) -> Unit,
     onRemoveChild: (String) -> Unit,
     onAddAppsToFolder: () -> Unit,
-    onResizeFolder: (Int, Int) -> Unit,
     onDismiss: () -> Unit
 ) {
     val anim = remember(folder.id) { Animatable(0f) }
@@ -817,20 +794,6 @@ fun FolderPopupOverlay(
                     }
                 }
 
-                if (!folder.isDock) {
-                    Spacer(Modifier.height(14.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Grid Size:", color = Color(0xFF9A9AA6), fontSize = 11.sp)
-                        SizeAdjustChip("1×1") { onResizeFolder(1, 1) }
-                        SizeAdjustChip("2×1") { onResizeFolder(2, 1) }
-                        SizeAdjustChip("2×2") { onResizeFolder(2, 2) }
-                        SizeAdjustChip("3×2") { onResizeFolder(3, 2) }
-                    }
-                }
             }
         }
     }
