@@ -62,7 +62,14 @@ interface PhoneSimulatorProps {
 }
 
 type DeviceScreen = 'home' | 'settings_welcome' | 'settings_loading' | 'settings' | 'web_activity';
-type SettingsRoute = 'menu' | 'home_pins' | 'look' | 'others' | 'stealth';
+type SettingsRoute = 'menu' | 'home_pins' | 'look' | 'others' | 'script' | 'print' | 'stealth';
+
+const ICON_PACK_OPTIONS = [
+  { id: '', name: 'System Default', desc: 'Original adaptive icons' },
+  { id: 'com.ginlemon.iconpackstudio.mono', name: 'Icon Pack Studio · Mono', desc: 'appfilter + scale 0.78 + mask' },
+  { id: 'com.fluix.pack.carbon', name: 'Carbon Mask', desc: 'iconback + iconupon + crisp frame' },
+  { id: 'com.nova.mint', name: 'Nova Mint', desc: 'Tinted iconback + rim glow' },
+] as const;
 
 const HOME_COLS = 4;
 const HOME_ROWS = 6;
@@ -204,6 +211,7 @@ const AppIconTile: React.FC<{
   sizePx?: number;
   borderRadiusPx?: number;
   customIconUrl?: string;
+  iconPack?: string;
 }> = ({
   packageName,
   monogram,
@@ -213,6 +221,7 @@ const AppIconTile: React.FC<{
   sizePx,
   borderRadiusPx,
   customIconUrl,
+  iconPack,
 }) => {
   const glyphPx = sizePx ? Math.max(13, Math.round(sizePx * 0.42)) : 16;
   const boxStyle: React.CSSProperties = {
@@ -230,6 +239,49 @@ const AppIconTile: React.FC<{
           alt=""
           draggable={false}
           className="w-full h-full object-contain"
+        />
+      </div>
+    );
+  }
+  const activePack = iconPack || '';
+  if (activePack) {
+    const isMonoPack = activePack === 'com.ginlemon.iconpackstudio.mono';
+    const isCarbonPack = activePack === 'com.fluix.pack.carbon';
+    const backBg = isMonoPack
+      ? 'linear-gradient(145deg, #27272A, #0D0D10)'
+      : isCarbonPack
+      ? 'linear-gradient(145deg, #18181D, #070709)'
+      : 'linear-gradient(145deg, #0D2F27, #061813)';
+    const rimBorder = isMonoPack
+      ? '1.25px solid rgba(255,255,255,0.28)'
+      : isCarbonPack
+      ? '1.5px solid rgba(255,255,255,0.42)'
+      : '1.25px solid rgba(52,211,153,0.55)';
+    return (
+      <div
+        className={`relative overflow-hidden ${sizePx ? '' : sizeClass} ${borderRadiusPx === undefined ? shapeClass : ''} flex items-center justify-center shadow-sm shrink-0`}
+        style={{ background: backBg, border: rimBorder, ...boxStyle }}
+      >
+        <div
+          className="flex items-center justify-center rounded-[24%]"
+          style={{
+            width: '74%',
+            height: '74%',
+            backgroundColor: isMonoPack ? '#1F1F24' : isCarbonPack ? '#111116' : accentHex,
+            filter: isMonoPack ? 'grayscale(1) contrast(1.15)' : undefined,
+          }}
+        >
+          {packageName === 'com.fluix.launcher' ? (
+            <FourPointStar style={{ width: Math.round(glyphPx * 0.8), height: Math.round(glyphPx * 0.8) }} color="#FFFFFF" />
+          ) : (
+            renderAppGlyph(packageName, monogram, Math.max(11, Math.round(glyphPx * 0.82)))
+          )}
+        </div>
+        <div
+          className="pointer-events-none absolute inset-0"
+          style={{
+            background: 'linear-gradient(180deg, rgba(255,255,255,0.16) 0%, transparent 45%)',
+          }}
         />
       </div>
     );
@@ -273,9 +325,9 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
   const [quickSettingsOpen, setQuickSettingsOpen] = useState(false);
   const [stealthNotifOpen, setStealthNotifOpen] = useState(false);
   const [stealthNotifScript, setStealthNotifScript] = useState('');
-  const [stealthPromptOpen, setStealthPromptOpen] = useState(false);
   const [stealthError, setStealthError] = useState('');
   const [stealthAddOpen, setStealthAddOpen] = useState(false);
+  const [scriptSetupInput, setScriptSetupInput] = useState('');
   const [launchToast, setLaunchToast] = useState<string | null>(null);
   const [pendingPinRequest, setPendingPinRequest] = useState<PinnedShortcut | null>(null);
   const [pinReqCols, setPinReqCols] = useState(1);
@@ -311,6 +363,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
 
   const [hoverDrag, setHoverDrag] = useState<HoverDragSession | null>(null);
   const hoverSessionRef = useRef<HoverDragSession | null>(null);
+  const pointerActiveOnItemRef = useRef(false);
   const holdTimerRef = useRef<number | null>(null);
   const edgeFlipTimerRef = useRef<number | null>(null);
   const pendingEdgeDirRef = useRef<number>(0);
@@ -337,19 +390,49 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
   const accentBtnText = prefs.accentSaturation <= 1 ? '#000000' : '#FFFFFF';
 
   const motionSpec = useMemo(() => {
-    if (prefs.lightweightMode || prefs.animStyle === 'sharp') {
-      return { durationMs: 110, easing: 'cubic-bezier(0.2, 0, 0, 1)' };
+    if (prefs.lightweightMode) {
+      return {
+        durationMs: 80,
+        easing: 'linear',
+        drawerScale: 0.99,
+        drawerShiftY: 16,
+        homeShrink: 0.98,
+      };
     }
-    const baseMs =
-      prefs.animStyle === 'soft' ? 440 : prefs.animStyle === 'bounce' ? 430 : 300;
-    const durationMs = Math.round(baseMs * prefs.animIntensity);
-    const easing =
-      prefs.animStyle === 'bounce'
-        ? 'cubic-bezier(0.34, 1.45, 0.64, 1)'
-        : prefs.animStyle === 'soft'
-        ? 'cubic-bezier(0.18, 1, 0.32, 1)'
-        : 'cubic-bezier(0.22, 1, 0.36, 1)';
-    return { durationMs, easing };
+    if (prefs.animStyle === 'sharp') {
+      return {
+        durationMs: Math.max(48, Math.min(110, Math.round(75 / Math.max(0.5, prefs.animIntensity)))),
+        easing: 'cubic-bezier(0.15, 0.95, 0.25, 1)',
+        drawerScale: 0.985,
+        drawerShiftY: 18,
+        homeShrink: 0.975,
+      };
+    }
+    if (prefs.animStyle === 'soft') {
+      return {
+        durationMs: Math.round(540 * prefs.animIntensity),
+        easing: 'cubic-bezier(0.12, 0.96, 0.24, 1)',
+        drawerScale: 0.91,
+        drawerShiftY: 64,
+        homeShrink: 0.9,
+      };
+    }
+    if (prefs.animStyle === 'bounce') {
+      return {
+        durationMs: Math.round(450 * prefs.animIntensity),
+        easing: 'cubic-bezier(0.34, 1.65, 0.64, 1)',
+        drawerScale: 0.87,
+        drawerShiftY: 74,
+        homeShrink: 0.88,
+      };
+    }
+    return {
+      durationMs: Math.round(290 * prefs.animIntensity),
+      easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+      drawerScale: 0.94,
+      drawerShiftY: 44,
+      homeShrink: 0.93,
+    };
   }, [prefs.animIntensity, prefs.animStyle, prefs.lightweightMode]);
 
   useEffect(() => {
@@ -655,6 +738,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
 
     const handlePointerUp = () => {
       const s = hoverSessionRef.current;
+      pointerActiveOnItemRef.current = false;
       clearTimers();
       if (!s) return;
       hoverSessionRef.current = null;
@@ -761,6 +845,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
   const startHomeOrDockHoverPress = (e: React.PointerEvent, item: HomeGridItem) => {
     if (e.button !== 0 || contextHomeItem || contextApp || emptyMenuOpen || pendingPinRequest) return;
     e.stopPropagation();
+    pointerActiveOnItemRef.current = true;
     dragStartY.current = null;
     if (holdTimerRef.current !== null) window.clearTimeout(holdTimerRef.current);
 
@@ -846,24 +931,41 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
   };
 
   const handleCanvasPointerDown = (e: React.PointerEvent) => {
-    if (hoverSessionRef.current?.active) return;
+    if (
+      pointerActiveOnItemRef.current ||
+      hoverSessionRef.current?.active ||
+      contextHomeItem ||
+      emptyMenuOpen ||
+      pendingPinRequest
+    ) {
+      dragStartY.current = null;
+      return;
+    }
     dragStartY.current = e.clientY;
   };
 
   const handleCanvasPointerUp = (e: React.PointerEvent) => {
-    if (dragStartY.current === null || hoverSessionRef.current?.active || suppressNextClickRef.current) {
+    if (
+      dragStartY.current === null ||
+      pointerActiveOnItemRef.current ||
+      hoverSessionRef.current?.active ||
+      suppressNextClickRef.current ||
+      contextHomeItem ||
+      emptyMenuOpen ||
+      pendingPinRequest
+    ) {
       dragStartY.current = null;
       return;
     }
     const dy = e.clientY - dragStartY.current;
     dragStartY.current = null;
 
-    if (dy < -44 && !drawerOpen) {
+    if (dy < -48 && !drawerOpen) {
       setDrawerSearchOpen(false);
       setDrawerOpen(true);
       return;
     }
-    if (dy > 44 && drawerOpen) {
+    if (dy > 48 && drawerOpen) {
       const scrollTop = drawerListRef.current?.scrollTop ?? 0;
       if (scrollTop <= 2) {
         setDrawerOpen(false);
@@ -960,7 +1062,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                   >
                     <span className="flex items-center gap-2.5">
                       <Bell className="w-3.5 h-3.5" style={{ color: accentHex }} />
-                      Decipher
+                      Stealth
                     </span>
                     <ChevronRight className="w-3.5 h-3.5 text-neutral-500" />
                   </button>
@@ -1004,7 +1106,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                   className="relative z-10 flex-1 flex flex-col justify-between px-4 pt-1 pb-3"
                   style={{
                     opacity: drawerOpen ? 0 : 1,
-                    transform: drawerOpen ? 'scale(0.92)' : 'scale(1)',
+                    transform: drawerOpen ? `scale(${motionSpec.homeShrink})` : 'scale(1)',
                     pointerEvents: drawerOpen ? 'none' : 'auto',
                     transition: `opacity ${motionSpec.durationMs}ms ${motionSpec.easing}, transform ${motionSpec.durationMs}ms ${motionSpec.easing}`,
                   }}
@@ -1138,6 +1240,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                                         sizePx={homeIconPx}
                                         borderRadiusPx={homeIconRadiusPx}
                                         customIconUrl={item.customIconUrl}
+                                        iconPack={prefs.selectedIconPack}
                                       />
                                       {prefs.notificationBadgesEnabled &&
                                         item.packageName === 'com.google.android.gm' && (
@@ -1275,6 +1378,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                                         sizePx={dockIconPx}
                                         borderRadiusPx={dockIconRadiusPx}
                                         customIconUrl={slot.item.customIconUrl}
+                                        iconPack={prefs.selectedIconPack}
                                       />
                                       {prefs.notificationBadgesEnabled &&
                                         slot.item.packageName === 'com.google.android.apps.messaging' && (
@@ -1299,7 +1403,9 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                   className="absolute inset-0 z-10 flex flex-col"
                   style={{
                     opacity: drawerOpen ? 1 : 0,
-                    transform: drawerOpen ? 'translateY(0px) scale(1)' : 'translateY(48px) scale(0.93)',
+                    transform: drawerOpen
+                      ? 'translateY(0px) scale(1)'
+                      : `translateY(${motionSpec.drawerShiftY}px) scale(${motionSpec.drawerScale})`,
                     pointerEvents: drawerOpen ? 'auto' : 'none',
                     transition: `opacity ${motionSpec.durationMs}ms ${motionSpec.easing}, transform ${motionSpec.durationMs}ms ${motionSpec.easing}`,
                   }}
@@ -1404,6 +1510,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                               accentHex={app.accentHex}
                               shapeClass={shapeClass}
                               sizeClass="w-10 h-10"
+                              iconPack={prefs.selectedIconPack}
                             />
                             <span className="text-[10px] text-white/90 truncate max-w-[54px]">
                               {app.label}
@@ -1447,6 +1554,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                                     accentHex={app.accentHex}
                                     shapeClass={shapeClass}
                                     sizeClass="w-10 h-10"
+                                    iconPack={prefs.selectedIconPack}
                                   />
                                   <span className="text-[10px] text-white/90 truncate max-w-[54px]">
                                     {app.label}
@@ -1481,6 +1589,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                             accentHex={app.accentHex}
                             shapeClass={shapeClass}
                             sizeClass="w-10 h-10"
+                            iconPack={prefs.selectedIconPack}
                           />
                           <span className="text-[10px] text-white/90 truncate max-w-[54px]">
                             {app.label}
@@ -1522,6 +1631,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                           accentHex={contextApp.accentHex}
                           shapeClass={shapeClass}
                           sizeClass="w-14 h-14"
+                          iconPack={prefs.selectedIconPack}
                         />
                         <p className="text-sm font-bold text-white mt-2">{contextApp.label}</p>
                         <p className="text-[11px] text-neutral-400 mt-1">
@@ -1566,6 +1676,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                           sizePx={56}
                           borderRadiusPx={getIconRadiusPx(prefs.iconShape, 56)}
                           customIconUrl={contextHomeItem.customIconUrl}
+                          iconPack={prefs.selectedIconPack}
                         />
                         <p className="text-sm font-bold text-white mt-2">{contextHomeItem.label}</p>
                         <p className="text-[11px] text-neutral-400">
@@ -1900,6 +2011,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                             sizePx={homeIconPx}
                             borderRadiusPx={homeIconRadiusPx}
                             customIconUrl={hoverDrag.item.customIconUrl}
+                            iconPack={prefs.selectedIconPack}
                           />
                           <span
                             className="mt-[2px] mb-[4px] text-[11px] leading-none tracking-[-0.02em] font-medium text-white"
@@ -1991,8 +2103,16 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                         if (settingsRoute === 'stealth') {
                           setSettingsVaultUnlocked(false);
                           setStealthAddOpen(false);
+                          setSettingsRoute('menu');
+                        } else if (settingsRoute === 'script' || settingsRoute === 'print') {
+                          if (settingsVaultUnlocked) {
+                            setSettingsRoute('stealth');
+                          } else {
+                            setSettingsRoute('menu');
+                          }
+                        } else {
+                          setSettingsRoute('menu');
                         }
-                        setSettingsRoute('menu');
                       }}
                       className="flex items-center gap-2 text-xs font-semibold text-white hover:opacity-80"
                     >
@@ -2002,6 +2122,10 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                           ? 'Home & Pins'
                           : settingsRoute === 'look'
                           ? 'Settings'
+                          : settingsRoute === 'script'
+                          ? 'Script'
+                          : settingsRoute === 'print'
+                          ? 'Print'
                           : settingsRoute === 'stealth'
                           ? 'Stealth'
                           : 'Others'}
@@ -2518,9 +2642,221 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                           );
                         })}
                       </div>
+
+                      <div className="pt-2 border-t border-white/10 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-semibold text-white">Icon Pack</span>
+                          <span className="text-[10px] text-neutral-400">Icon Pack Studio ready</span>
+                        </div>
+                        <div className="space-y-1.5">
+                          {ICON_PACK_OPTIONS.map((pack) => {
+                            const selected = prefs.selectedIconPack === pack.id;
+                            return (
+                              <button
+                                key={pack.id || 'default'}
+                                type="button"
+                                onClick={() =>
+                                  setPrefs((p) => ({ ...p, selectedIconPack: pack.id }))
+                                }
+                                className="w-full flex items-center justify-between px-3 py-2 rounded-xl border text-left transition-colors"
+                                style={{
+                                  backgroundColor: selected ? 'rgba(255,255,255,0.08)' : '#1B1B22',
+                                  borderColor: selected ? accentHex : 'rgba(255,255,255,0.08)',
+                                }}
+                              >
+                                <div className="min-w-0">
+                                  <p className="text-[11px] font-medium text-white truncate">
+                                    {pack.name}
+                                  </p>
+                                  <p className="text-[9.5px] text-neutral-400 truncate">
+                                    {pack.desc}
+                                  </p>
+                                </div>
+                                {selected && (
+                                  <Check className="w-3.5 h-3.5 shrink-0" style={{ color: accentHex }} />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
                     </div>
                   )}
 
+                  {/* Screen 1 of 3: Script Screen (Password setup / unlock) */}
+                  {settingsRoute === 'script' && (
+                    <div className="rounded-[20px] bg-[#141418] border border-white/10 p-4 space-y-4">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <Lock className="w-4 h-4" style={{ color: accentHex }} />
+                          <p className="text-xs font-semibold text-white">Script</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStealthError('');
+                            setSettingsRoute('print');
+                          }}
+                          className="px-2.5 py-1 rounded-full bg-white/10 text-[10px] text-white"
+                        >
+                          Print Screen
+                        </button>
+                      </div>
+
+                      {!prefs.stealthScriptSet ? (
+                        <div className="rounded-2xl bg-[#101016] border border-white/10 px-4 py-4 space-y-3">
+                          <p className="text-sm font-bold text-white text-center">Add password</p>
+                          <p className="text-[11px] text-neutral-400 text-center">
+                            Set up Script (4+ characters) to unlock Stealth.
+                          </p>
+                          <input
+                            type="password"
+                            value={scriptSetupInput}
+                            onChange={(e) => {
+                              setScriptSetupInput(e.target.value);
+                              setStealthError('');
+                            }}
+                            placeholder="New script (e.g. 1234)"
+                            className="w-full px-3 py-2 rounded-xl bg-black/60 border border-white/20 text-center text-xs text-white placeholder:text-neutral-500 focus:outline-none"
+                          />
+                          {stealthError && (
+                            <p className="text-[11px] text-rose-400 text-center">{stealthError}</p>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (scriptSetupInput.trim().length < 4) {
+                                setStealthError('Enter at least 4 characters');
+                                return;
+                              }
+                              setPrefs((p) => ({ ...p, stealthScriptSet: true }));
+                              setScriptSetupInput('');
+                              setSettingsVaultUnlocked(true);
+                              setSettingsRoute(prefs.stealthPrintSet ? 'stealth' : 'print');
+                              setLaunchToast('Script saved');
+                            }}
+                            className="w-full py-2.5 rounded-full text-xs font-semibold"
+                            style={{ backgroundColor: accentHex, color: accentBtnText }}
+                          >
+                            Save Script
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="rounded-2xl bg-[#101016] border border-white/10 px-4 py-4 space-y-4">
+                          <p className="text-base font-bold text-white text-center tracking-tight">
+                            Script
+                          </p>
+                          <input
+                            type="password"
+                            value={settingsPassInput}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setSettingsPassInput(val);
+                              setStealthError('');
+                              if (val === '1234') {
+                                setSettingsVaultUnlocked(true);
+                                setSettingsPassInput('');
+                                setSettingsRoute('stealth');
+                              }
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                if (settingsPassInput === '1234' || settingsPassInput.length >= 4) {
+                                  setSettingsVaultUnlocked(true);
+                                  setSettingsPassInput('');
+                                  setSettingsRoute('stealth');
+                                } else {
+                                  setStealthError('Incorrect script (try 1234)');
+                                }
+                              }
+                            }}
+                            placeholder="1234"
+                            className="w-full bg-transparent text-center text-sm text-white placeholder:text-neutral-600 border-b border-white/45 focus:border-white focus:outline-none pb-1"
+                          />
+                          {stealthError && (
+                            <p className="text-[11px] text-rose-400 text-center">{stealthError}</p>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (settingsPassInput === '1234' || settingsPassInput.length >= 4) {
+                                setSettingsVaultUnlocked(true);
+                                setSettingsPassInput('');
+                                setSettingsRoute('stealth');
+                              } else {
+                                setStealthError('Incorrect script (try 1234)');
+                              }
+                            }}
+                            className="w-full py-2 rounded-full text-xs font-semibold"
+                            style={{ backgroundColor: accentHex, color: accentBtnText }}
+                          >
+                            Unlock Stealth
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Screen 2 of 3: Print Screen (Fingerprint setup & verification) */}
+                  {settingsRoute === 'print' && (
+                    <div className="rounded-[20px] bg-[#141418] border border-white/10 p-4 space-y-4">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <Fingerprint className="w-4 h-4" style={{ color: accentHex }} />
+                          <p className="text-xs font-semibold text-white">Print</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStealthError('');
+                            setSettingsRoute('script');
+                          }}
+                          className="px-2.5 py-1 rounded-full bg-white/10 text-[10px] text-white"
+                        >
+                          Script Screen
+                        </button>
+                      </div>
+
+                      <div className="rounded-2xl bg-[#101016] border border-white/10 px-4 py-5 flex flex-col items-center text-center space-y-3">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!prefs.stealthPrintSet) {
+                              setPrefs((p) => ({ ...p, stealthPrintSet: true }));
+                              setLaunchToast('Print configured');
+                            }
+                            setSettingsVaultUnlocked(true);
+                            setSettingsRoute('stealth');
+                          }}
+                          className="w-14 h-14 rounded-full border-2 border-white flex items-center justify-center hover:bg-white/10 active:scale-95 transition-all"
+                          aria-label="Print fingerprint action"
+                        >
+                          <Fingerprint className="w-7 h-7 text-white" />
+                        </button>
+                        <div>
+                          <p className="text-sm font-bold text-white">
+                            {prefs.stealthPrintSet ? 'Verify Print' : 'Add fingerprint'}
+                          </p>
+                          <p className="text-[11px] text-neutral-400 mt-0.5">
+                            {prefs.stealthPrintSet
+                              ? 'Tap circle to verify biometric Print and open Stealth.'
+                              : 'Enable fingerprint Print access for Stealth.'}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPrefs((p) => ({ ...p, stealthPrintSet: !p.stealthPrintSet }));
+                          }}
+                          className="px-3 py-1 rounded-full border border-white/15 text-[10px] text-neutral-300 hover:bg-white/10"
+                        >
+                          {prefs.stealthPrintSet ? 'Disable Print' : 'Enable Print'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Screen 3 of 3: Stealth Screen (Private app lock container) */}
                   {settingsRoute === 'stealth' && (
                     <div className="rounded-[20px] bg-[#141418] border border-white/10 p-4 space-y-3">
                       <div className="flex items-center justify-between">
@@ -2528,77 +2864,58 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                           <Lock className="w-4 h-4" style={{ color: accentHex }} />
                           <p className="text-xs font-semibold text-white">Stealth</p>
                         </div>
-                        {settingsVaultUnlocked && (
+                        <div className="flex items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={() => {
-                              setSettingsVaultUnlocked(false);
-                              setSettingsPassInput('');
-                              setStealthAddOpen(false);
-                            }}
-                            className="px-2.5 py-1 rounded-full bg-white/10 text-[10px] text-white"
+                            onClick={() => setSettingsRoute('script')}
+                            className="px-2 py-1 rounded-full bg-white/10 text-[10px] text-white"
                           >
-                            Lock
+                            Script
                           </button>
-                        )}
-                      </div>
-                      {!settingsVaultUnlocked ? (
-                        <div className="rounded-2xl bg-[#101016] border border-white/10 px-4 py-4 space-y-4">
-                          <p className="text-base font-bold text-white text-center tracking-tight">
-                            Stealth
-                          </p>
-                          <div className="flex items-center gap-4">
-                            <div className="flex-[1.45] flex flex-col items-center">
-                              <span className="text-[11px] font-medium text-neutral-400 mb-2">
-                                Script
-                              </span>
-                              <input
-                                type="password"
-                                value={settingsPassInput}
-                                onChange={(e) => {
-                                  const val = e.target.value;
-                                  setSettingsPassInput(val);
-                                  setStealthError('');
-                                  if (val === '1234') {
-                                    setSettingsVaultUnlocked(true);
-                                    setSettingsPassInput('');
-                                  }
-                                }}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter') {
-                                    if (settingsPassInput === '1234' || settingsPassInput.length >= 4) {
-                                      setSettingsVaultUnlocked(true);
-                                      setSettingsPassInput('');
-                                    } else {
-                                      setStealthError('Incorrect script (try 1234)');
-                                    }
-                                  }
-                                }}
-                                placeholder="1234"
-                                className="w-full bg-transparent text-center text-sm text-white placeholder:text-neutral-600 border-b border-white/45 focus:border-white focus:outline-none pb-1"
-                              />
-                            </div>
-                            <div className="flex-[0.75] flex flex-col items-center">
-                              <span className="text-[11px] font-medium text-neutral-400 mb-1.5">
-                                Print
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSettingsVaultUnlocked(true);
-                                  setSettingsPassInput('');
-                                  setStealthError('');
-                                }}
-                                className="w-10 h-10 rounded-full border-2 border-white flex items-center justify-center hover:bg-white/10 active:scale-95 transition-all"
-                                aria-label="Print fingerprint unlock"
-                              >
-                                <Fingerprint className="w-4 h-4 text-white/75" />
-                              </button>
-                            </div>
-                          </div>
-                          {stealthError && (
-                            <p className="text-[11px] text-rose-400 text-center">{stealthError}</p>
+                          <button
+                            type="button"
+                            onClick={() => setSettingsRoute('print')}
+                            className="px-2 py-1 rounded-full bg-white/10 text-[10px] text-white"
+                          >
+                            Print
+                          </button>
+                          {settingsVaultUnlocked && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSettingsVaultUnlocked(false);
+                                setSettingsPassInput('');
+                                setStealthAddOpen(false);
+                                setSettingsRoute('script');
+                              }}
+                              className="px-2.5 py-1 rounded-full bg-white/10 text-[10px] text-white"
+                            >
+                              Lock
+                            </button>
                           )}
+                        </div>
+                      </div>
+
+                      {!settingsVaultUnlocked ? (
+                        <div className="rounded-2xl bg-[#101016] border border-white/10 p-4 text-center space-y-3">
+                          <p className="text-xs text-neutral-300">Stealth is locked.</p>
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setSettingsRoute('script')}
+                              className="flex-1 py-2 rounded-full bg-white/10 text-[11px] font-semibold text-white"
+                            >
+                              Open Script
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setSettingsRoute('print')}
+                              className="flex-1 py-2 rounded-full text-[11px] font-semibold"
+                              style={{ backgroundColor: accentHex, color: accentBtnText }}
+                            >
+                              Open Print
+                            </button>
+                          </div>
                         </div>
                       ) : (
                         <div className="space-y-2.5">
@@ -2623,6 +2940,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                                     accentHex={app.accentHex}
                                     shapeClass={shapeClass}
                                     sizeClass="w-7 h-7"
+                                    iconPack={prefs.selectedIconPack}
                                   />
                                   <span className="text-xs text-white truncate">{app.label}</span>
                                 </button>
@@ -2663,6 +2981,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                                       accentHex={app.accentHex}
                                       shapeClass={shapeClass}
                                       sizeClass="w-6 h-6"
+                                      iconPack={prefs.selectedIconPack}
                                     />
                                     <span className="text-[11px] text-white flex-1 truncate">{app.label}</span>
                                     <Lock className="w-3 h-3" style={{ color: accentHex }} />
@@ -2670,6 +2989,27 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
                                 ))}
                             </div>
                           )}
+
+                          <div className="pt-2 border-t border-white/10 flex gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPrefs((p) => ({ ...p, stealthScriptSet: !p.stealthScriptSet }))
+                              }
+                              className="flex-1 py-1.5 rounded-lg bg-white/[0.06] text-[10px] text-neutral-300"
+                            >
+                              {prefs.stealthScriptSet ? 'Clear Script' : 'Script Set'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPrefs((p) => ({ ...p, stealthPrintSet: !p.stealthPrintSet }))
+                              }
+                              className="flex-1 py-1.5 rounded-lg bg-white/[0.06] text-[10px] text-neutral-300"
+                            >
+                              {prefs.stealthPrintSet ? 'Clear Print' : 'Print Set'}
+                            </button>
+                          </div>
                         </div>
                       )}
                     </div>
@@ -2875,147 +3215,92 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
               </div>
             )}
 
-            {/* Simulated Heads-Up "Stealth" Notification Banner */}
-            {stealthNotifOpen && (
-              <div className="absolute top-9 inset-x-3 z-50 rounded-2xl bg-[#191921]/95 border border-white/15 shadow-2xl p-3 backdrop-blur-xl space-y-2.5">
-                <div
-                  onClick={() => {
-                    setStealthNotifOpen(false);
-                    setStealthPromptOpen(true);
-                    setStealthError('');
-                  }}
-                  className="flex items-center justify-between cursor-pointer"
-                >
-                  <div className="flex items-center gap-2">
-                    <div
-                      className="w-6 h-6 rounded-lg flex items-center justify-center"
-                      style={{ backgroundColor: accentHex }}
-                    >
-                      <Lock className="w-3 h-3" color={prefs.accentSaturation <= 1 ? '#000' : '#fff'} />
-                    </div>
-                    <div>
-                      <p className="text-xs font-bold text-white leading-none">Stealth</p>
-                      <p className="text-[10px] text-neutral-400 mt-0.5">Tap to enter Script or Print</p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setStealthNotifOpen(false);
-                    }}
-                    className="p-1 text-neutral-400 hover:text-white"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-
-                <div className="flex items-center gap-1.5 pt-1 border-t border-white/10">
-                  <input
-                    type="password"
-                    value={stealthNotifScript}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setStealthNotifScript(val);
-                      if (val === '1234') {
-                        setStealthNotifOpen(false);
-                        setStealthNotifScript('');
-                        setSettingsVaultUnlocked(true);
-                        setSettingsRoute('stealth');
-                        setScreen('settings');
-                        setLaunchToast('Stealth verified');
-                      }
-                    }}
-                    placeholder="Script (1234)..."
-                    className="flex-1 px-2.5 py-1.5 rounded-lg bg-black/70 border border-white/10 text-[11px] text-white placeholder:text-neutral-500 focus:outline-none"
-                  />
-                  <button
-                    type="button"
+            {/* Simulated Heads-Up Notification Banner (branches on Script / Print setup) */}
+            {stealthNotifOpen && (() => {
+              const needsScript = !prefs.stealthScriptSet;
+              const needsPrint = prefs.stealthScriptSet && !prefs.stealthPrintSet;
+              const notifTitle = needsScript
+                ? 'Add password'
+                : needsPrint
+                ? 'Add fingerprint'
+                : 'Stealth';
+              const notifSub = needsScript
+                ? 'Tap to set up Script password'
+                : needsPrint
+                ? 'Script ready · tap to add Print'
+                : 'Tap to enter Script or Print';
+              return (
+                <div className="absolute top-9 inset-x-3 z-50 rounded-2xl bg-[#191921]/95 border border-white/15 shadow-2xl p-3 backdrop-blur-xl space-y-2.5">
+                  <div
                     onClick={() => {
                       setStealthNotifOpen(false);
-                      setStealthNotifScript('');
-                      setSettingsVaultUnlocked(true);
-                      setSettingsRoute('stealth');
+                      setStealthError('');
+                      setSettingsRoute(needsPrint && !needsScript ? 'print' : 'script');
                       setScreen('settings');
-                      setLaunchToast('Print verified');
                     }}
-                    className="px-2.5 py-1.5 rounded-lg bg-white/10 text-[11px] font-medium text-white hover:bg-white/20"
+                    className="flex items-center justify-between cursor-pointer"
                   >
-                    Print
-                  </button>
-                </div>
-              </div>
-            )}
+                    <div className="flex items-center gap-2">
+                      <div
+                        className="w-6 h-6 rounded-lg flex items-center justify-center"
+                        style={{ backgroundColor: accentHex }}
+                      >
+                        <Lock className="w-3 h-3" color={prefs.accentSaturation <= 1 ? '#000' : '#fff'} />
+                      </div>
+                      <div>
+                        <p className="text-xs font-bold text-white leading-none">{notifTitle}</p>
+                        <p className="text-[10px] text-neutral-400 mt-0.5">{notifSub}</p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setStealthNotifOpen(false);
+                      }}
+                      className="p-1 text-neutral-400 hover:text-white"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
 
-            {/* Stealth Prompt Modal ("Stealth / Script ______ / Print O") */}
-            {stealthPromptOpen && (
-              <div
-                onClick={() => setStealthPromptOpen(false)}
-                className="absolute inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-4"
-              >
-                <div
-                  onClick={(e) => e.stopPropagation()}
-                  className="w-full rounded-[24px] bg-[#14141A] border border-white/15 p-5 space-y-5 shadow-2xl"
-                >
-                  <p className="text-lg font-bold text-white text-center tracking-tight">Stealth</p>
-                  <div className="flex items-center gap-5">
-                    <div className="flex-[1.45] flex flex-col items-center">
-                      <span className="text-xs font-medium text-neutral-400 mb-2.5">Script</span>
+                  {!needsScript && (
+                    <div className="flex items-center gap-1.5 pt-1 border-t border-white/10">
                       <input
                         type="password"
-                        autoFocus
-                        value={settingsPassInput}
+                        value={stealthNotifScript}
                         onChange={(e) => {
                           const val = e.target.value;
-                          setSettingsPassInput(val);
-                          setStealthError('');
+                          setStealthNotifScript(val);
                           if (val === '1234') {
-                            setStealthPromptOpen(false);
-                            setSettingsPassInput('');
+                            setStealthNotifOpen(false);
+                            setStealthNotifScript('');
                             setSettingsVaultUnlocked(true);
                             setSettingsRoute('stealth');
                             setScreen('settings');
+                            setLaunchToast('Stealth verified');
                           }
                         }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            if (settingsPassInput === '1234' || settingsPassInput.length >= 4) {
-                              setStealthPromptOpen(false);
-                              setSettingsPassInput('');
-                              setSettingsVaultUnlocked(true);
-                              setSettingsRoute('stealth');
-                              setScreen('settings');
-                            } else {
-                              setStealthError('Incorrect script (try 1234)');
-                            }
-                          }
-                        }}
-                        placeholder="1234"
-                        className="w-full bg-transparent text-center text-sm text-white placeholder:text-neutral-600 border-b-2 border-white/45 focus:border-white focus:outline-none pb-1"
+                        placeholder="Script (1234)..."
+                        className="flex-1 px-2.5 py-1.5 rounded-lg bg-black/70 border border-white/10 text-[11px] text-white placeholder:text-neutral-500 focus:outline-none"
                       />
-                    </div>
-                    <div className="flex-[0.75] flex flex-col items-center">
-                      <span className="text-xs font-medium text-neutral-400 mb-2">Print</span>
                       <button
                         type="button"
                         onClick={() => {
-                          setStealthPromptOpen(false);
-                          setSettingsPassInput('');
-                          setSettingsVaultUnlocked(true);
-                          setSettingsRoute('stealth');
+                          setStealthNotifOpen(false);
+                          setStealthNotifScript('');
+                          setSettingsRoute('print');
                           setScreen('settings');
                         }}
-                        className="w-11 h-11 rounded-full border-2 border-white flex items-center justify-center hover:bg-white/10 active:scale-95 transition-all"
-                        aria-label="Print fingerprint unlock"
+                        className="px-2.5 py-1.5 rounded-lg bg-white/10 text-[11px] font-medium text-white hover:bg-white/20"
                       >
-                        <Fingerprint className="w-5 h-5 text-white/75" />
+                        {needsPrint ? 'Add fingerprint' : 'Print'}
                       </button>
                     </div>
-                  </div>
-                  {stealthError && <p className="text-[11px] text-rose-400 text-center">{stealthError}</p>}
+                  )}
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             {/* Toast Notification */}
             {launchToast && (
@@ -3245,6 +3530,7 @@ export const PhoneSimulator: React.FC<PhoneSimulatorProps> = ({
           <pre className="p-4 rounded-xl bg-neutral-950 text-neutral-200 font-mono text-[11px] leading-relaxed overflow-x-auto max-h-60">
             {JSON.stringify(
               {
+                selectedIconPackPackage: prefs.selectedIconPack || 'System Default',
                 shortcutPinningEnabled: prefs.shortcutPinningEnabled,
                 appSizePercent: clampedAppSize,
                 invisibleDock: prefs.invisibleDock,

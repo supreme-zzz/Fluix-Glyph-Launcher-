@@ -108,22 +108,25 @@ import kotlinx.coroutines.delay
 private enum class SettingsRoute(val title: String, val subtitle: String) {
     MENU("Fluix", "Custom home & widgets"),
     HOME_PINS("Home & Pins", "Shortcut pinning, grid & dock"),
-    LOOK_MOTION("Settings", "Motion, accent & look"),
+    LOOK_MOTION("Settings", "Motion, look & icon packs"),
     OTHERS("Others", "Backup & updates"),
-    PRIVATE("Stealth", "Script · Print")
+    SCRIPT("Script", "Password access"),
+    PRINT("Print", "Fingerprint access"),
+    STEALTH("Stealth", "Private apps")
 }
 
 class MainActivity : FragmentActivity() {
 
-    private var decipherRequestTick by mutableIntStateOf(0)
-    private var decipherForceUnlock by mutableStateOf(false)
-    private var decipherAutoPrint by mutableStateOf(false)
+    private var stealthRequestTick by mutableIntStateOf(0)
+    private var stealthRequestedRoute by mutableStateOf("script")
+    private var stealthUnlocked by mutableStateOf(false)
+    private var stealthAutoBiometric by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val prefs = Prefs(this)
-        handleDecipherIntent(intent)
+        handleStealthIntent(intent)
 
         setContent {
             var refreshTick by remember { mutableIntStateOf(0) }
@@ -142,12 +145,12 @@ class MainActivity : FragmentActivity() {
             ) {
                 var stage by remember {
                     mutableStateOf(
-                        if (prefs.firstLaunchDone || decipherRequestTick > 0) "settings" else "welcome"
+                        if (prefs.firstLaunchDone || stealthRequestTick > 0) "settings" else "welcome"
                     )
                 }
 
-                LaunchedEffect(decipherRequestTick) {
-                    if (decipherRequestTick > 0) {
+                LaunchedEffect(stealthRequestTick) {
+                    if (stealthRequestTick > 0) {
                         stage = "settings"
                     }
                 }
@@ -171,15 +174,18 @@ class MainActivity : FragmentActivity() {
                         else -> SettingsHost(
                             prefs = prefs,
                             accent = accent,
-                            decipherRequestTick = decipherRequestTick,
-                            decipherForceUnlock = decipherForceUnlock,
-                            decipherAutoPrint = decipherAutoPrint,
+                            stealthRequestTick = stealthRequestTick,
+                            stealthRequestedRoute = stealthRequestedRoute,
+                            stealthUnlocked = stealthUnlocked,
+                            stealthAutoBiometric = stealthAutoBiometric,
+                            onSetStealthUnlocked = { stealthUnlocked = it },
+                            onConsumeStealthAutoBiometric = { stealthAutoBiometric = false },
                             onRequestBiometric = { onSuccess, onFailureMsg ->
                                 promptPrivateBiometric(onSuccess, onFailureMsg)
                             },
-                            onExitPrivateVault = {
-                                decipherForceUnlock = false
-                                decipherAutoPrint = false
+                            onExitStealth = {
+                                stealthUnlocked = false
+                                stealthAutoBiometric = false
                             },
                             onPrefsChanged = { refreshTick++ },
                             onReplayWelcome = { stage = "welcome" }
@@ -193,17 +199,18 @@ class MainActivity : FragmentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleDecipherIntent(intent)
+        handleStealthIntent(intent)
     }
 
-    private fun handleDecipherIntent(intent: Intent?) {
-        if (intent?.getBooleanExtra(EXTRA_DECIPHER_AUTH, false) == true) {
-            decipherForceUnlock = intent.getBooleanExtra(EXTRA_DECIPHER_UNLOCKED, false)
-            decipherAutoPrint = intent.getBooleanExtra(EXTRA_DECIPHER_PRINT, false)
-            intent.removeExtra(EXTRA_DECIPHER_AUTH)
-            intent.removeExtra(EXTRA_DECIPHER_UNLOCKED)
-            intent.removeExtra(EXTRA_DECIPHER_PRINT)
-            decipherRequestTick++
+    private fun handleStealthIntent(intent: Intent?) {
+        val routeExtra = intent?.getStringExtra(EXTRA_STEALTH_ROUTE)
+        if (!routeExtra.isNullOrBlank()) {
+            stealthRequestedRoute = routeExtra
+            stealthUnlocked = intent.getBooleanExtra(EXTRA_STEALTH_UNLOCKED, false)
+            stealthAutoBiometric = routeExtra == "print"
+            intent.removeExtra(EXTRA_STEALTH_ROUTE)
+            intent.removeExtra(EXTRA_STEALTH_UNLOCKED)
+            stealthRequestTick++
         }
     }
 
@@ -214,7 +221,7 @@ class MainActivity : FragmentActivity() {
                 BiometricManager.Authenticators.DEVICE_CREDENTIAL
             val canAuth = manager.canAuthenticate(authenticators)
             if (canAuth != BiometricManager.BIOMETRIC_SUCCESS) {
-                onFailureMsg("Fingerprint / screen lock not set up on this device — use your password")
+                onFailureMsg("Fingerprint / screen lock not set up on this device — use Script")
                 return
             }
             val executor = ContextCompat.getMainExecutor(this)
@@ -239,13 +246,13 @@ class MainActivity : FragmentActivity() {
                 }
             )
             val info = BiometricPrompt.PromptInfo.Builder()
-                .setTitle("Decipher Private Apps")
-                .setSubtitle("Verify fingerprint or device credential to reveal private apps")
+                .setTitle("Stealth Print")
+                .setSubtitle("Verify fingerprint or device credential")
                 .setAllowedAuthenticators(authenticators)
                 .build()
             prompt.authenticate(info)
         }.onFailure {
-            onFailureMsg("Biometric prompt unavailable — enter your password")
+            onFailureMsg("Biometric prompt unavailable — use Script")
         }
     }
 }
@@ -565,30 +572,66 @@ private fun LoadingScreen(accent: Color, onDone: () -> Unit) {
 private fun SettingsHost(
     prefs: Prefs,
     accent: Color,
-    decipherRequestTick: Int,
-    decipherForceUnlock: Boolean,
-    decipherAutoPrint: Boolean,
+    stealthRequestTick: Int,
+    stealthRequestedRoute: String,
+    stealthUnlocked: Boolean,
+    stealthAutoBiometric: Boolean,
+    onSetStealthUnlocked: (Boolean) -> Unit,
+    onConsumeStealthAutoBiometric: () -> Unit,
     onRequestBiometric: (onSuccess: () -> Unit, onFailureMsg: (String) -> Unit) -> Unit,
-    onExitPrivateVault: () -> Unit,
+    onExitStealth: () -> Unit,
     onPrefsChanged: () -> Unit,
     onReplayWelcome: () -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    var scriptEditMode by remember { mutableStateOf(false) }
+
+    fun resolveStealthRoute(): SettingsRoute = when (stealthRequestedRoute) {
+        "print" -> SettingsRoute.PRINT
+        "stealth" -> if (stealthUnlocked) SettingsRoute.STEALTH else SettingsRoute.SCRIPT
+        else -> SettingsRoute.SCRIPT
+    }
+
     var route by remember {
-        mutableStateOf(if (decipherRequestTick > 0) SettingsRoute.PRIVATE else SettingsRoute.MENU)
+        mutableStateOf(if (stealthRequestTick > 0) resolveStealthRoute() else SettingsRoute.MENU)
     }
     var isDefaultHome by remember { mutableStateOf(isDefaultLauncher(context)) }
 
-    LaunchedEffect(decipherRequestTick) {
-        if (decipherRequestTick > 0) {
-            route = SettingsRoute.PRIVATE
+    LaunchedEffect(stealthRequestTick) {
+        if (stealthRequestTick > 0) {
+            scriptEditMode = false
+            route = resolveStealthRoute()
         }
     }
 
+    fun isStealthRoute(r: SettingsRoute): Boolean =
+        r == SettingsRoute.SCRIPT || r == SettingsRoute.PRINT || r == SettingsRoute.STEALTH
+
     BackHandler(enabled = route != SettingsRoute.MENU) {
-        if (route == SettingsRoute.PRIVATE) onExitPrivateVault()
-        route = SettingsRoute.MENU
+        when (route) {
+            SettingsRoute.PRINT -> {
+                onConsumeStealthAutoBiometric()
+                if (stealthUnlocked) route = SettingsRoute.STEALTH else {
+                    onExitStealth()
+                    route = SettingsRoute.MENU
+                }
+            }
+            SettingsRoute.SCRIPT -> {
+                if (scriptEditMode && stealthUnlocked) {
+                    scriptEditMode = false
+                    route = SettingsRoute.STEALTH
+                } else {
+                    onExitStealth()
+                    route = SettingsRoute.MENU
+                }
+            }
+            SettingsRoute.STEALTH -> {
+                onExitStealth()
+                route = SettingsRoute.MENU
+            }
+            else -> route = SettingsRoute.MENU
+        }
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -634,7 +677,10 @@ private fun SettingsHost(
                             .background(Color(0xFF16161C))
                             .border(1.dp, Color.White.copy(alpha = 0.1f), CircleShape)
                             .clickable {
-                                if (route == SettingsRoute.PRIVATE) onExitPrivateVault()
+                                if (isStealthRoute(route)) {
+                                    scriptEditMode = false
+                                    onExitStealth()
+                                }
                                 route = SettingsRoute.MENU
                             },
                         contentAlignment = Alignment.Center
@@ -804,14 +850,61 @@ private fun SettingsHost(
                                 }
                             }
 
-                            SettingsRoute.PRIVATE -> {
-                                PrivateAppsSection(
+                            SettingsRoute.SCRIPT -> {
+                                ScriptAuthScreen(
                                     prefs = prefs,
                                     accent = accent,
-                                    decipherTriggerTick = decipherRequestTick,
-                                    decipherForceUnlock = decipherForceUnlock,
-                                    decipherAutoPrint = decipherAutoPrint,
+                                    initialEditMode = scriptEditMode,
                                     onRequestBiometric = onRequestBiometric,
+                                    onUnlocked = {
+                                        scriptEditMode = false
+                                        onSetStealthUnlocked(true)
+                                        route = SettingsRoute.STEALTH
+                                    },
+                                    onOpenPrintScreen = {
+                                        scriptEditMode = false
+                                        onConsumeStealthAutoBiometric()
+                                        route = SettingsRoute.PRINT
+                                    }
+                                )
+                            }
+
+                            SettingsRoute.PRINT -> {
+                                PrintSetupScreen(
+                                    prefs = prefs,
+                                    accent = accent,
+                                    autoPrompt = stealthAutoBiometric,
+                                    onRequestBiometric = onRequestBiometric,
+                                    onUnlocked = {
+                                        onConsumeStealthAutoBiometric()
+                                        onSetStealthUnlocked(true)
+                                        route = SettingsRoute.STEALTH
+                                    },
+                                    onOpenScriptScreen = {
+                                        onConsumeStealthAutoBiometric()
+                                        scriptEditMode = false
+                                        route = SettingsRoute.SCRIPT
+                                    }
+                                )
+                            }
+
+                            SettingsRoute.STEALTH -> {
+                                StealthVaultScreen(
+                                    prefs = prefs,
+                                    accent = accent,
+                                    onLock = {
+                                        onSetStealthUnlocked(false)
+                                        scriptEditMode = false
+                                        route = SettingsRoute.SCRIPT
+                                    },
+                                    onOpenScriptEdit = {
+                                        scriptEditMode = true
+                                        route = SettingsRoute.SCRIPT
+                                    },
+                                    onOpenPrintSetup = {
+                                        onConsumeStealthAutoBiometric()
+                                        route = SettingsRoute.PRINT
+                                    },
                                     onPrivateChanged = onPrefsChanged
                                 )
                             }

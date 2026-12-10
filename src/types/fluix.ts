@@ -67,6 +67,9 @@ export interface FluixPrefs {
   privatePackages: string[];
   hiddenPackages: string[];
   recentPackages: string[];
+  selectedIconPack: string;
+  stealthScriptSet: boolean;
+  stealthPrintSet: boolean;
   homeItems: HomeGridItem[];
   pinnedShortcuts: PinnedShortcut[];
   usageCounts: Record<TimeBucket, Record<string, number>>;

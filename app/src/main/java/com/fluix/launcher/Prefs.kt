@@ -341,6 +341,10 @@ class Prefs(context: Context) {
         get() = IconShape.fromKey(sp.getString("icon_shape", IconShape.SQUIRCLE.key))
         set(v) = sp.edit().putString("icon_shape", v.key).apply()
 
+    var selectedIconPackPackage: String
+        get() = sp.getString("selected_icon_pack", "") ?: ""
+        set(v) = sp.edit().putString("selected_icon_pack", v.trim()).apply()
+
     var otaSha: String
         get() = sp.getString("ota_sha", "") ?: ""
         set(v) = sp.edit().putString("ota_sha", v).apply()
@@ -348,6 +352,10 @@ class Prefs(context: Context) {
     var privateBiometricEnabled: Boolean
         get() = sp.getBoolean("private_biometric_enabled", true)
         set(v) = sp.edit().putBoolean("private_biometric_enabled", v).apply()
+
+    var privatePrintConfigured: Boolean
+        get() = sp.getBoolean("private_print_configured", false)
+        set(v) = sp.edit().putBoolean("private_print_configured", v).apply()
 
     fun hasPrivatePasscode(): Boolean =
         !sp.getString("private_passcode_hash", null).isNullOrBlank()
@@ -1022,6 +1030,7 @@ class Prefs(context: Context) {
         obj.put("drawerAlpha", drawerAlpha.toDouble())
         obj.put("drawerBlur", drawerBlur)
         obj.put("iconShape", iconShape.key)
+        obj.put("selectedIconPackPackage", selectedIconPackPackage)
         obj.put("privatePackages", JSONArray(privatePackages().toList()))
         obj.put("hiddenPackages", JSONArray(hiddenPackages().toList()))
         obj.put("pinnedShortcuts", JSONArray(pinnedShortcuts().map { it.encode() }))
@@ -1053,6 +1062,7 @@ class Prefs(context: Context) {
         if (obj.has("drawerAlpha")) drawerAlpha = obj.getDouble("drawerAlpha").toFloat()
         if (obj.has("drawerBlur")) drawerBlur = obj.getInt("drawerBlur")
         if (obj.has("iconShape")) iconShape = IconShape.fromKey(obj.getString("iconShape"))
+        if (obj.has("selectedIconPackPackage")) selectedIconPackPackage = obj.getString("selectedIconPackPackage")
         if (obj.has("privatePackages")) {
             val arr = obj.getJSONArray("privatePackages")
             val set = mutableSetOf<String>()

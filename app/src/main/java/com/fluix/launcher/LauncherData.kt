@@ -581,20 +581,37 @@ private fun categoryLabel(info: ApplicationInfo): String {
 suspend fun loadInstalledApps(context: Context): List<AppEntry> = withContext(Dispatchers.IO) {
     val la = context.getSystemService(LauncherApps::class.java) ?: return@withContext emptyList()
     val dpi = context.resources.displayMetrics.densityDpi
+    val selectedPack = Prefs(context).selectedIconPackPackage
     runCatching {
         la.getActivityList(null, Process.myUserHandle())
             .map { info ->
                 val drawable = runCatching { info.getIcon(dpi) }.getOrNull()
                     ?: runCatching { info.getIcon(0) }.getOrNull()
                     ?: runCatching { info.getBadgedIcon(dpi) }.getOrNull()
-                val bmp = runCatching { drawable?.let { drawableToSoftwareBitmap(it, 192) } }.getOrNull()
+                val rawBmp = runCatching { drawable?.let { drawableToSoftwareBitmap(it, 192) } }.getOrNull()
                     ?: Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
+                val pkg = info.applicationInfo.packageName
+                val comp = info.componentName.flattenToString()
+                val themedBmp = if (selectedPack.isNotBlank()) {
+                    runCatching {
+                        IconPackManager.themeAppIcon(
+                            context = context,
+                            packPackage = selectedPack,
+                            packageName = pkg,
+                            componentName = comp,
+                            fallbackBitmap = rawBmp,
+                            outputSizePx = 192
+                        )
+                    }.getOrDefault(rawBmp)
+                } else {
+                    rawBmp
+                }
                 AppEntry(
-                    packageName = info.applicationInfo.packageName,
-                    componentName = info.componentName.flattenToString(),
-                    label = info.label?.toString().orEmpty().ifBlank { info.applicationInfo.packageName },
+                    packageName = pkg,
+                    componentName = comp,
+                    label = info.label?.toString().orEmpty().ifBlank { pkg },
                     categoryName = categoryLabel(info.applicationInfo),
-                    icon = bmp
+                    icon = themedBmp
                 )
             }
     }.getOrDefault(emptyList())

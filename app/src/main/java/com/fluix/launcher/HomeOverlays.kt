@@ -88,7 +88,7 @@ import androidx.compose.ui.unit.sp
 fun QuickSettingsOverlay(
     prefs: Prefs,
     accent: Color,
-    onTriggerDecipher: () -> Unit,
+    onTriggerStealth: () -> Unit,
     onOpenWallpaper: () -> Unit,
     onOpenMainMenu: () -> Unit,
     onDismiss: () -> Unit
@@ -129,7 +129,7 @@ fun QuickSettingsOverlay(
                 ) {}
         ) {
             Column(modifier = Modifier.padding(6.dp)) {
-                QuickMenuItem("Decipher", onClick = onTriggerDecipher)
+                QuickMenuItem("Stealth", onClick = onTriggerStealth)
                 QuickMenuItem("Wallpaper", onClick = onOpenWallpaper)
                 HorizontalDivider(color = Color.White.copy(alpha = 0.1f), modifier = Modifier.padding(vertical = 4.dp))
                 QuickMenuItem("Fluix settings", textColor = accent, onClick = onOpenMainMenu)

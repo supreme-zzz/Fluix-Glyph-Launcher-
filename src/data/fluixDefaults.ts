@@ -71,6 +71,9 @@ export const DEFAULT_PREFS: FluixPrefs = {
   privatePackages: ['org.thoughtcrime.securesms', 'com.authenticator.vault', 'com.bank.mobile'],
   hiddenPackages: [],
   recentPackages: ['com.google.android.gm', 'org.mozilla.firefox', 'com.spotify.music', 'md.obsidian'],
+  selectedIconPack: '',
+  stealthScriptSet: true,
+  stealthPrintSet: true,
   homeItems: [
     {
       id: 'dock:com.android.dialer',
@@ -169,17 +172,17 @@ export const TIME_BUCKETS: { id: TimeBucket; label: string; hours: string }[] = 
 export const ROADMAP_FEATURES: RoadmapFeature[] = [
   {
     id: 'icon-pack',
-    title: 'Icon Pack Support (ADW / Nova appfilter.xml)',
+    title: 'Icon Pack Support (Icon Pack Studio / ADW / Nova)',
     status: 'Spec Ready',
     offByDefault: true,
-    androidApiNote: 'PackageManager.getResourcesForApplication + XmlPullParser on res/xml/appfilter.xml',
+    androidApiNote: '14-step pipeline: PackageManager.getResourcesForApplication + XmlPullParser appfilter.xml + PorterDuffXfermode + LruCache + ImageView',
     summary:
-      'Discover installed icon packs via ADW/Nova intent categories, parse component-to-drawable mappings lazily on a background coroutine, and cache bitmaps in memory.',
-    targetFiles: ['Prefs.kt', 'Extra.kt', 'HomeActivity.kt'],
+      'Discover installed icon packs via ADW/Nova/Icon Pack Studio intents, parse appfilter.xml mappings into a HashMap, composite scale/mask/back/upon layers with Canvas, cache via LruCache, and display in ImageView.',
+    targetFiles: ['IconPackEngine.kt', 'Prefs.kt', 'Extra.kt', 'HomeActivity.kt', 'LauncherData.kt'],
     implementationNotes: [
-      'Default selection is System Icons (off by default).',
-      'Parse ComponentInfo{pkg/cls} entries from appfilter.xml without blocking main thread.',
-      'Apply selected IconShape (Circle, Squircle, Square) mask uniformly on fallback icons.',
+      'Default selection is System Default (off by default).',
+      'Parse ComponentInfo{pkg/cls} entries from appfilter.xml via XmlPullParser.',
+      'Composite scale, iconback, iconmask (PorterDuffXfermode), and iconupon layers onto Canvas + LruCache.',
     ],
   },
   {

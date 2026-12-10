@@ -23,6 +23,7 @@ import webActivityKt from '../../app/src/main/java/com/fluix/launcher/WebActivit
 import updaterKt from '../../app/src/main/java/com/fluix/launcher/Updater.kt?raw';
 import extraKt from '../../app/src/main/java/com/fluix/launcher/Extra.kt?raw';
 import notificationBadgeServiceKt from '../../app/src/main/java/com/fluix/launcher/NotificationBadgeService.kt?raw';
+import iconPackEngineKt from '../../app/src/main/java/com/fluix/launcher/IconPackEngine.kt?raw';
 import launcherDataKt from '../../app/src/main/java/com/fluix/launcher/LauncherData.kt?raw';
 import homeOverlaysKt from '../../app/src/main/java/com/fluix/launcher/HomeOverlays.kt?raw';
 import mainActivityKt from '../../app/src/main/java/com/fluix/launcher/MainActivity.kt?raw';
@@ -108,7 +109,7 @@ export const ANDROID_REPO_FILES: RepoFile[] = [
     path: 'app/src/main/AndroidManifest.xml',
     language: 'xml',
     category: 'manifest_res',
-    summary: 'Separate taskAffinity for MainActivity & HomeActivity, PinActivity, WebActivity, CrashActivity',
+    summary: 'QUERY_ALL_PACKAGES + icon pack queries, separate taskAffinity for MainActivity & HomeActivity, PinActivity, WebActivity, CrashActivity',
     content: androidManifestXml,
   },
   {
@@ -157,7 +158,7 @@ export const ANDROID_REPO_FILES: RepoFile[] = [
     path: 'app/src/main/java/com/fluix/launcher/Prefs.kt',
     language: 'kotlin',
     category: 'kotlin',
-    summary: 'SharedPreferences wrapper, 4x6 square top-left HomeItem grid, shortcutPinningEnabled, usage counts, JSON backup',
+    summary: 'SharedPreferences wrapper, selectedIconPackPackage, Stealth Script/Print flags, 4x6 grid, JSON backup',
     content: prefsKt,
   },
   {
@@ -192,7 +193,7 @@ export const ANDROID_REPO_FILES: RepoFile[] = [
     path: 'app/src/main/java/com/fluix/launcher/Extra.kt',
     language: 'kotlin',
     category: 'kotlin',
-    summary: 'Expressive spring/tween motion helpers, monochrome swatches, Shortcut & Icon Pinning diagnostics, Private & Backup sections',
+    summary: 'Differentiated motion curves, Stealth notification/Script/Print/Stealth screens, Icon Pack picker & Backup sections',
     content: extraKt,
   },
   {
@@ -203,31 +204,38 @@ export const ANDROID_REPO_FILES: RepoFile[] = [
     content: notificationBadgeServiceKt,
   },
   {
+    path: 'app/src/main/java/com/fluix/launcher/IconPackEngine.kt',
+    language: 'kotlin',
+    category: 'kotlin',
+    summary: 'Complete 14-step Icon Pack Studio & ADW/Nova theming pipeline (XmlPullParser, PorterDuffXfermode mask, back/upon layers, LruCache, ImageView)',
+    content: iconPackEngineKt,
+  },
+  {
     path: 'app/src/main/java/com/fluix/launcher/LauncherData.kt',
     language: 'kotlin',
     category: 'kotlin',
-    summary: 'App/widget/shortcut/contact loaders, custom icon persistence, intent-URI launching, uninstall/share/app-info actions',
+    summary: 'App/widget/shortcut loaders wired to IconPackManager, custom icon persistence, intent-URI launching, and actions',
     content: launcherDataKt,
   },
   {
     path: 'app/src/main/java/com/fluix/launcher/HomeOverlays.kt',
     language: 'kotlin',
     category: 'kotlin',
-    summary: 'Spring-animated empty-space menu, folder popup, widget picker, page overview (pinch), recents, and app icon actions',
+    summary: 'Spring-animated empty-space menu, "..." Stealth trigger, folder popup, widget picker, and app icon actions',
     content: homeOverlaysKt,
   },
   {
     path: 'app/src/main/java/com/fluix/launcher/MainActivity.kt',
     language: 'kotlin',
     category: 'kotlin',
-    summary: 'Animated Welcome -> Loading -> Bento Main Menu hub matching Fluix dark glass UI',
+    summary: 'Animated Welcome -> Loading -> Bento Main Menu hub + separate Script, Print, and Stealth screens',
     content: mainActivityKt,
   },
   {
     path: 'app/src/main/java/com/fluix/launcher/HomeActivity.kt',
     language: 'kotlin',
     category: 'kotlin',
-    summary: 'Clean Home grid, interactive 1x1 widget host, Dock, swipe-down drawer close, optional drawer search, and dynamic animations',
+    summary: 'Touch-isolated Home grid & Dock, hover placement, zero-padding widget host, Icon Pack ImageView rendering, and Home animations',
     content: homeActivityKt,
   },
 ];

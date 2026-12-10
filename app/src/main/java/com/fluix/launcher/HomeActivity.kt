@@ -73,6 +73,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -183,6 +184,7 @@ private data class HoverDragSession(
 private class FluixAppWidgetHostView(
     context: Context,
     private val appWidgetIdValue: Int,
+    private val onTouchActiveChange: (Boolean) -> Unit,
     private val onLongPressMenu: (Int) -> Unit,
     private val onHoverStart: (Int, Offset) -> Unit,
     private val onHoverMove: (Offset) -> Unit,
@@ -194,8 +196,10 @@ private class FluixAppWidgetHostView(
     private var downY = 0f
     private var holdStartX = 0f
     private var holdStartY = 0f
+    private var lastWinPos = Offset.Zero
     private var longPressed = false
     private var dragging = false
+    private var touchActive = false
 
     init {
         super.setPadding(0, 0, 0, 0)
@@ -208,6 +212,13 @@ private class FluixAppWidgetHostView(
 
     override fun setPaddingRelative(start: Int, top: Int, end: Int, bottom: Int) {
         super.setPaddingRelative(0, 0, 0, 0)
+    }
+
+    private fun updateTouchActive(active: Boolean) {
+        if (touchActive != active) {
+            touchActive = active
+            onTouchActiveChange(active)
+        }
     }
 
     private val longPressRunnable = Runnable {
@@ -223,23 +234,37 @@ private class FluixAppWidgetHostView(
         return Offset(loc[0] + ev.x, loc[1] + ev.y)
     }
 
+    override fun onDetachedFromWindow() {
+        handler.removeCallbacks(longPressRunnable)
+        if (dragging) {
+            dragging = false
+            onHoverEnd(lastWinPos)
+        }
+        longPressed = false
+        updateTouchActive(false)
+        super.onDetachedFromWindow()
+    }
+
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = ev.x
                 downY = ev.y
+                lastWinPos = toWindowOffset(ev)
                 longPressed = false
                 dragging = false
+                updateTouchActive(true)
                 handler.removeCallbacks(longPressRunnable)
                 handler.postDelayed(longPressRunnable, 460L)
             }
             MotionEvent.ACTION_MOVE -> {
+                val pos = toWindowOffset(ev)
+                lastWinPos = pos
                 if (!longPressed) {
                     if (hypot(ev.x - downX, ev.y - downY) > touchSlop) {
                         handler.removeCallbacks(longPressRunnable)
                     }
                 } else {
-                    val pos = toWindowOffset(ev)
                     if (!dragging && hypot(ev.x - holdStartX, ev.y - holdStartY) > touchSlop * 0.7f) {
                         dragging = true
                         onHoverStart(appWidgetIdValue, pos)
@@ -251,8 +276,10 @@ private class FluixAppWidgetHostView(
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 handler.removeCallbacks(longPressRunnable)
+                val pos = toWindowOffset(ev)
+                lastWinPos = pos
+                updateTouchActive(false)
                 if (longPressed) {
-                    val pos = toWindowOffset(ev)
                     val wasDragging = dragging
                     longPressed = false
                     dragging = false
@@ -270,6 +297,7 @@ private class FluixAppWidgetHostView(
             when (ev.actionMasked) {
                 MotionEvent.ACTION_MOVE -> {
                     val pos = toWindowOffset(ev)
+                    lastWinPos = pos
                     if (!dragging && hypot(ev.x - holdStartX, ev.y - holdStartY) > touchSlop * 0.7f) {
                         dragging = true
                         onHoverStart(appWidgetIdValue, pos)
@@ -279,14 +307,19 @@ private class FluixAppWidgetHostView(
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     val pos = toWindowOffset(ev)
+                    lastWinPos = pos
                     val wasDragging = dragging
                     longPressed = false
                     dragging = false
+                    updateTouchActive(false)
                     parent?.requestDisallowInterceptTouchEvent(false)
                     if (wasDragging) onHoverEnd(pos) else onLongPressMenu(appWidgetIdValue)
                 }
             }
             return true
+        }
+        if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
+            updateTouchActive(false)
         }
         return super.onTouchEvent(ev)
     }
@@ -304,6 +337,7 @@ class HomeActivity : FragmentActivity() {
 
     private lateinit var prefs: Prefs
     private var homePressTick by mutableIntStateOf(0)
+    private var widgetTouchActiveHandler by mutableStateOf<(Boolean) -> Unit>({})
     private var widgetLongPressHandler by mutableStateOf<(Int) -> Unit>({})
     private var widgetHoverStartHandler by mutableStateOf<(Int, Offset) -> Unit>({ _, _ -> })
     private var widgetHoverMoveHandler by mutableStateOf<(Offset) -> Unit>({})
@@ -320,6 +354,7 @@ class HomeActivity : FragmentActivity() {
                 return FluixAppWidgetHostView(
                     context = context,
                     appWidgetIdValue = appWidgetId,
+                    onTouchActiveChange = { active -> widgetTouchActiveHandler(active) },
                     onLongPressMenu = { widgetLongPressHandler(it) },
                     onHoverStart = { id, winPos -> widgetHoverStartHandler(id, winPos) },
                     onHoverMove = { winPos -> widgetHoverMoveHandler(winPos) },
@@ -340,7 +375,8 @@ class HomeActivity : FragmentActivity() {
                 prefs = prefs,
                 appWidgetHost = appWidgetHost,
                 homePressTick = homePressTick,
-                onRegisterWidgetHandlers = { onMenu, onStart, onMove, onEnd ->
+                onRegisterWidgetHandlers = { onTouchActive, onMenu, onStart, onMove, onEnd ->
+                    widgetTouchActiveHandler = onTouchActive
                     widgetLongPressHandler = onMenu
                     widgetHoverStartHandler = onStart
                     widgetHoverMoveHandler = onMove
@@ -414,6 +450,7 @@ private fun HomeScreen(
     appWidgetHost: AppWidgetHost,
     homePressTick: Int,
     onRegisterWidgetHandlers: (
+        onTouchActive: (Boolean) -> Unit,
         onMenu: (Int) -> Unit,
         onHoverStart: (Int, Offset) -> Unit,
         onHoverMove: (Offset) -> Unit,
@@ -431,6 +468,7 @@ private fun HomeScreen(
     val listState = rememberLazyListState()
 
     var apps by remember { mutableStateOf<List<AppEntry>>(emptyList()) }
+    var lastIconPack by remember { mutableStateOf(prefs.selectedIconPackPackage) }
     var contacts by remember { mutableStateOf<List<ContactEntry>>(emptyList()) }
     var query by remember { mutableStateOf("") }
     var drawerSearchExpanded by remember { mutableStateOf(false) }
@@ -455,6 +493,8 @@ private fun HomeScreen(
     var selectedHomeItem by remember { mutableStateOf<HomeItem?>(null) }
     var mergingSourceItem by remember { mutableStateOf<HomeItem?>(null) }
     var hoverDrag by remember { mutableStateOf<HoverDragSession?>(null) }
+    var activeItemTouchCount by remember { mutableIntStateOf(0) }
+    var widgetTouchActive by remember { mutableStateOf(false) }
     var gridBounds by remember { mutableStateOf(Rect.Zero) }
     var dockBounds by remember { mutableStateOf(Rect.Zero) }
     var rootWindowOffset by remember { mutableStateOf(Offset.Zero) }
@@ -532,24 +572,24 @@ private fun HomeScreen(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            if (sendDecipherNotification(context)) {
+            if (sendStealthNotification(context)) {
                 Toast.makeText(context, "Stealth notification sent", Toast.LENGTH_SHORT).show()
             }
         } else {
-            Toast.makeText(context, "Allow notifications for Stealth alert", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "Allow notifications to access Stealth", Toast.LENGTH_SHORT).show()
         }
     }
 
-    fun triggerStealthDecipher() {
+    fun triggerStealthPrompt() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
-            if (sendDecipherNotification(context)) {
+            if (sendStealthNotification(context)) {
                 Toast.makeText(context, "Stealth notification sent", Toast.LENGTH_SHORT).show()
             } else {
-                Toast.makeText(context, "Could not send Stealth notification", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "Allow notifications to access Stealth", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -718,7 +758,11 @@ private fun HomeScreen(
                     hiddenSet = prefs.hiddenPackages()
                     drawerGrouping = prefs.drawerGrouping
                     contactsPermGranted = hasContactsPermission(context)
-                    if (apps.isEmpty()) {
+                    activeItemTouchCount = 0
+                    widgetTouchActive = false
+                    val currentPack = prefs.selectedIconPackPackage
+                    if (apps.isEmpty() || currentPack != lastIconPack) {
+                        lastIconPack = currentPack
                         scope.launch { apps = loadInstalledApps(context) }
                     }
                 }
@@ -727,6 +771,8 @@ private fun HomeScreen(
                     selectedHomeItem = null
                     mergingSourceItem = null
                     hoverDrag = null
+                    activeItemTouchCount = 0
+                    widgetTouchActive = false
                     openFolderId = null
                     emptySpaceSlot = null
                     widgetPickerOpen = false
@@ -769,6 +815,9 @@ private fun HomeScreen(
 
     LaunchedEffect(homeItems, apps, shortcutIcons, gridBounds, dockBounds, rootWindowOffset) {
         onRegisterWidgetHandlers(
+            { active ->
+                widgetTouchActive = active
+            },
             { widgetId ->
                 val match = homeItems.firstOrNull { it.type == HomeItemType.WIDGET && it.appWidgetId == widgetId }
                 if (match != null) {
@@ -796,6 +845,7 @@ private fun HomeScreen(
                 hoverDrag = hoverDrag?.copy(fingerPos = winPos - rootWindowOffset)
             },
             { winPos ->
+                widgetTouchActive = false
                 finishHoverSession(winPos - rootWindowOffset)
             }
         )
@@ -815,20 +865,26 @@ private fun HomeScreen(
         }
     }
 
-    // Edge auto-page-flip while hovering across pages
-    LaunchedEffect(hoverDrag?.fingerPos, gridBounds, pageCount) {
-        val active = hoverDrag ?: return@LaunchedEffect
-        if (gridBounds.width <= 0f || pageCount <= 1) return@LaunchedEffect
-        val fx = active.fingerPos.x
-        val nextPage = when {
-            fx < gridBounds.left + 28f && pagerState.currentPage > 0 -> pagerState.currentPage - 1
-            fx > gridBounds.right - 28f && pagerState.currentPage < pageCount - 1 -> pagerState.currentPage + 1
-            else -> null
+    // Derived edge-flip direction so tiny finger jitter does not cancel or freeze page flips
+    val edgeFlipDir by remember(hoverDrag, gridBounds, pageCount, pagerState.currentPage) {
+        derivedStateOf {
+            val active = hoverDrag ?: return@derivedStateOf 0
+            if (gridBounds.width <= 0f || pageCount <= 1) return@derivedStateOf 0
+            val fx = active.fingerPos.x
+            when {
+                fx < gridBounds.left + 28f && pagerState.currentPage > 0 -> -1
+                fx > gridBounds.right - 28f && pagerState.currentPage < pageCount - 1 -> 1
+                else -> 0
+            }
         }
-        if (nextPage != null) {
+    }
+
+    LaunchedEffect(edgeFlipDir, pageCount) {
+        if (edgeFlipDir != 0) {
             delay(420L)
-            if (hoverDrag != null) {
-                pagerState.animateScrollToPage(nextPage)
+            val targetPage = (pagerState.currentPage + edgeFlipDir).coerceIn(0, (pageCount - 1).coerceAtLeast(0))
+            if (hoverDrag != null && targetPage != pagerState.currentPage) {
+                pagerState.animateScrollToPage(targetPage)
             }
         }
     }
@@ -839,15 +895,7 @@ private fun HomeScreen(
         if (!drawerTarget) {
             selectedDrawerApp = null
         }
-        val animSpec = if (prefs.lightweightMode || prefs.animStyle == AnimStyle.SHARP) {
-            tween<Float>(durationMillis = 75)
-        } else {
-            spring<Float>(
-                dampingRatio = if (prefs.animStyle == AnimStyle.BOUNCE) 0.72f else Spring.DampingRatioNoBouncy,
-                stiffness = if (prefs.animStyle == AnimStyle.SOFT) 880f else 1500f
-            )
-        }
-        drawerProgress.animateTo(target, animSpec)
+        drawerProgress.animateTo(target, fluixDrawerSpring(prefs))
         if (!drawerTarget && hoverDrag == null &&
             (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0)
         ) {
@@ -951,22 +999,34 @@ private fun HomeScreen(
                             hoverSession = hoverDrag,
                             hoverTarget = activeHoverTarget,
                             mergingSourceItem = mergingSourceItem,
+                            isHomeTouchActive = activeItemTouchCount > 0 || widgetTouchActive,
+                            onItemTouchChange = { active ->
+                                activeItemTouchCount = if (active) {
+                                    activeItemTouchCount + 1
+                                } else {
+                                    (activeItemTouchCount - 1).coerceAtLeast(0)
+                                }
+                            },
                             onGridBounds = { gridBounds = it },
                             onDockBounds = { dockBounds = it },
                             onOpenQuickSettings = { quickSettingsOpen = !quickSettingsOpen },
                             onOpenDrawer = {
-                                drawerSearchExpanded = false
-                                drawerTarget = true
+                                if (hoverDrag == null && activeItemTouchCount == 0 && !widgetTouchActive) {
+                                    drawerSearchExpanded = false
+                                    drawerTarget = true
+                                }
                             },
                             onSwipeDown = {
-                                if (prefs.swipeDownAction == SwipeDownAction.NOTIFICATIONS) {
-                                    if (!expandNotificationShade(context)) {
+                                if (hoverDrag == null && activeItemTouchCount == 0 && !widgetTouchActive) {
+                                    if (prefs.swipeDownAction == SwipeDownAction.NOTIFICATIONS) {
+                                        if (!expandNotificationShade(context)) {
+                                            drawerSearchExpanded = true
+                                            drawerTarget = true
+                                        }
+                                    } else {
                                         drawerSearchExpanded = true
                                         drawerTarget = true
                                     }
-                                } else {
-                                    drawerSearchExpanded = true
-                                    drawerTarget = true
                                 }
                             },
                             onPinchOverview = { pageOverviewOpen = true },
@@ -1164,12 +1224,11 @@ private fun HomeScreen(
                         accent = accent,
                         sizeDp = baseScaledDp
                     )
-                } else if (dragImg != null) {
-                    Image(
-                        bitmap = dragImg,
+                } else if (activeDrag.bitmap != null) {
+                    ThemedIconImageView(
+                        bitmap = activeDrag.bitmap,
                         contentDescription = activeDrag.label,
-                        contentScale = if (isMulti) ContentScale.Crop else ContentScale.Fit,
-                        filterQuality = FilterQuality.High,
+                        scaleType = if (isMulti) android.widget.ImageView.ScaleType.CENTER_CROP else android.widget.ImageView.ScaleType.FIT_CENTER,
                         modifier = Modifier.fillMaxSize().clip(floatShape)
                     )
                 } else {
@@ -1188,9 +1247,9 @@ private fun HomeScreen(
             QuickSettingsOverlay(
                 prefs = prefs,
                 accent = accent,
-                onTriggerDecipher = {
+                onTriggerStealth = {
                     quickSettingsOpen = false
-                    triggerStealthDecipher()
+                    triggerStealthPrompt()
                 },
                 onOpenWallpaper = {
                     quickSettingsOpen = false
@@ -1632,6 +1691,8 @@ private fun HomeCanvasColumn(
     hoverSession: HoverDragSession?,
     hoverTarget: HoverTarget?,
     mergingSourceItem: HomeItem?,
+    isHomeTouchActive: Boolean,
+    onItemTouchChange: (Boolean) -> Unit,
     onGridBounds: (Rect) -> Unit,
     onDockBounds: (Rect) -> Unit,
     onOpenQuickSettings: () -> Unit,
@@ -1649,6 +1710,9 @@ private fun HomeCanvasColumn(
     val activeModeBanner = mergingSourceItem?.let {
         "Tap another app or folder to combine with ${it.label}"
     }
+    val density = LocalDensity.current
+    val swipeThresholdPx = with(density) { 48.dp.toPx() }
+    val gestureBlocked by rememberUpdatedState(hoverSession != null || mergingSourceItem != null || isHomeTouchActive)
 
     Box(
         modifier = Modifier
@@ -1656,25 +1720,31 @@ private fun HomeCanvasColumn(
             .graphicsLayer {
                 val dp = drawerProgressProvider()
                 alpha = (1f - dp * 1.15f).coerceIn(0f, 1f)
-                val s = 1f - 0.08f * dp.coerceIn(0f, 1.1f)
+                val s = when (prefs.animStyle) {
+                    AnimStyle.BOUNCE -> (1f - 0.11f * dp).coerceIn(0.84f, 1.06f)
+                    AnimStyle.SOFT -> (1f - 0.09f * dp).coerceIn(0.88f, 1.02f)
+                    AnimStyle.SHARP -> (1f - 0.04f * dp).coerceIn(0.95f, 1f)
+                    AnimStyle.FLUID -> (1f - 0.08f * dp).coerceIn(0.88f, 1.02f)
+                }
                 scaleX = s
                 scaleY = s
             }
-            .pointerInput(hoverSession, mergingSourceItem) {
+            .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     var triggered = false
                     val startPos = down.position
-                    val blocked = hoverSession != null || mergingSourceItem != null
+                    if (gestureBlocked) return@awaitEachGesture
                     while (!triggered) {
                         val event = awaitPointerEvent()
+                        if (gestureBlocked) break
+                        if (event.changes.any { it.isConsumed }) break
                         if (event.changes.count { it.pressed } >= 2) break
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
                         if (!change.pressed) break
-                        if (blocked) continue
                         val dx = change.position.x - startPos.x
                         val dy = change.position.y - startPos.y
-                        if (abs(dy) > 14f && abs(dy) > abs(dx) * 1.15f) {
+                        if (abs(dy) > swipeThresholdPx && abs(dy) > abs(dx) * 1.4f) {
                             triggered = true
                             change.consume()
                             if (dy < 0f) onOpenDrawer() else onSwipeDown()
@@ -1688,6 +1758,7 @@ private fun HomeCanvasColumn(
                     var pinchDetected = false
                     do {
                         val event = awaitPointerEvent()
+                        if (gestureBlocked) break
                         if (event.changes.count { it.pressed } >= 2 && !pinchDetected) {
                             val zoom = event.calculateZoom()
                             if (zoom < 0.86f || zoom > 1.16f) {
@@ -1748,15 +1819,25 @@ private fun HomeCanvasColumn(
 
             HorizontalPager(
                 state = pagerState,
-                userScrollEnabled = hoverSession == null,
+                userScrollEnabled = hoverSession == null && !isHomeTouchActive,
+                flingBehavior = PagerDefaults.flingBehavior(
+                    state = pagerState,
+                    snapAnimationSpec = fluixPagerSnapSpec(prefs)
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
                     .onGloballyPositioned { onGridBounds(it.boundsInRoot()) }
             ) { pageIdx ->
                 val pageOffset = (pagerState.currentPage - pageIdx) + pagerState.currentPageOffsetFraction
-                val pageScale = (1f - 0.06f * abs(pageOffset)).coerceIn(0.88f, 1f)
-                val pageAlpha = (1f - 0.35f * abs(pageOffset)).coerceIn(0.4f, 1f)
+                val absOffset = abs(pageOffset)
+                val pageScale = when (prefs.animStyle) {
+                    AnimStyle.SHARP -> (1f - 0.02f * absOffset).coerceIn(0.96f, 1f)
+                    AnimStyle.SOFT -> (1f - 0.09f * absOffset).coerceIn(0.84f, 1f)
+                    AnimStyle.BOUNCE -> (1f - 0.11f * absOffset).coerceIn(0.82f, 1f)
+                    AnimStyle.FLUID -> (1f - 0.06f * absOffset).coerceIn(0.88f, 1f)
+                }
+                val pageAlpha = (1f - 0.35f * absOffset).coerceIn(0.4f, 1f)
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -1764,6 +1845,11 @@ private fun HomeCanvasColumn(
                             scaleX = pageScale
                             scaleY = pageScale
                             alpha = pageAlpha
+                            if (prefs.animStyle == AnimStyle.BOUNCE) {
+                                rotationZ = (pageOffset * 2.2f).coerceIn(-3f, 3f)
+                            } else if (prefs.animStyle == AnimStyle.SOFT) {
+                                translationX = pageOffset * 28f
+                            }
                         }
                 ) {
                     val pageItems = remember(homeItems, pageIdx) {
@@ -1784,6 +1870,7 @@ private fun HomeCanvasColumn(
                         hoverSession = hoverSession,
                         hoverTargetGrid = (hoverTarget as? HoverTarget.Grid)?.takeIf { it.page == pageIdx },
                         mergingSourceId = mergingSourceItem?.id,
+                        onTouchActiveChange = onItemTouchChange,
                         onLongPressEmpty = { r, c -> onLongPressEmpty(GridSlotTarget(pageIdx, r, c)) },
                         onTapItem = onTapHomeItem,
                         onLongPressItem = onLongPressHomeItem,
@@ -1806,7 +1893,7 @@ private fun HomeCanvasColumn(
                         val active = pagerState.currentPage == p
                         val dotWidth by animateDpAsState(
                             targetValue = if (active) 18.dp else 6.dp,
-                            animationSpec = fluixTween(prefs, 220),
+                            animationSpec = fluixDpSpring(prefs),
                             label = "page_dot_w"
                         )
                         Box(
@@ -1837,6 +1924,7 @@ private fun HomeCanvasColumn(
                     hoveringItemId = hoverSession?.sourceHomeItem?.id,
                     hoverInsertIdx = hoverDockInsertIdx,
                     modifier = Modifier.onGloballyPositioned { onDockBounds(it.boundsInRoot()) },
+                    onTouchActiveChange = onItemTouchChange,
                     onLongPressEmpty = { c -> onLongPressEmpty(GridSlotTarget(pagerState.currentPage, 0, c)) },
                     onTapItem = onTapHomeItem,
                     onLongPressItem = onLongPressHomeItem,
@@ -1876,6 +1964,7 @@ private fun HomePageGrid(
     hoverSession: HoverDragSession?,
     hoverTargetGrid: HoverTarget.Grid?,
     mergingSourceId: String?,
+    onTouchActiveChange: (Boolean) -> Unit,
     onLongPressEmpty: (Int, Int) -> Unit,
     onTapItem: (HomeItem) -> Unit,
     onLongPressItem: (HomeItem) -> Unit,
@@ -1989,6 +2078,7 @@ private fun HomePageGrid(
                         .offset(x = animX, y = animY)
                         .size(width = cellSize * item.colSpan, height = cellSize * item.rowSpan)
                         .graphicsLayer { alpha = if (isHoverHidden) 0f else 1f },
+                    onTouchActiveChange = onTouchActiveChange,
                     onTapItem = { onTapItem(item) },
                     onLongPressItem = { onLongPressItem(item) },
                     onStartHover = { pos -> onStartHoverItem(item, pos) },
@@ -2014,6 +2104,7 @@ private fun HomeDockBar(
     hoveringItemId: String?,
     hoverInsertIdx: Int?,
     modifier: Modifier = Modifier,
+    onTouchActiveChange: (Boolean) -> Unit,
     onLongPressEmpty: (Int) -> Unit,
     onTapItem: (HomeItem) -> Unit,
     onLongPressItem: (HomeItem) -> Unit,
@@ -2129,43 +2220,60 @@ private fun HomeDockBar(
                             }
                             .pointerInput(item.id) {
                                 awaitEachGesture {
-                                    val down = awaitFirstDown(requireUnconsumed = false)
-                                    isPressed = true
-                                    val longPress = awaitLongPressOrCancellation(down.id)
-                                    if (longPress == null) {
-                                        isPressed = false
-                                        val upChange = currentEvent.changes.firstOrNull()
-                                        if (upChange != null && !upChange.pressed &&
-                                            (upChange.position - down.position).getDistance() < 20f
-                                        ) {
-                                            onTapItem(item)
-                                        }
-                                        return@awaitEachGesture
-                                    }
+                                    var touchReported = false
                                     var startedHover = false
-                                    val startPos = longPress.position
-                                    while (true) {
-                                        val event = awaitPointerEvent()
-                                        val change = event.changes.firstOrNull { it.id == down.id }
-                                            ?: event.changes.firstOrNull()
-                                            ?: break
-                                        if (!change.pressed) {
-                                            isPressed = false
-                                            if (startedHover) {
-                                                onEndHoverItem(resolveRootPos(change.position))
-                                            } else {
-                                                onLongPressItem(item)
+                                    var endedCleanly = false
+                                    var lastRootPos = Offset.Zero
+                                    try {
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        isPressed = true
+                                        onTouchActiveChange(true)
+                                        touchReported = true
+                                        lastRootPos = resolveRootPos(down.position)
+                                        val longPress = awaitLongPressOrCancellation(down.id)
+                                        if (longPress == null) {
+                                            endedCleanly = true
+                                            val upChange = currentEvent.changes.firstOrNull { it.id == down.id }
+                                                ?: currentEvent.changes.firstOrNull()
+                                            if (upChange != null && !upChange.pressed &&
+                                                (upChange.position - down.position).getDistance() < 20f
+                                            ) {
+                                                onTapItem(item)
                                             }
-                                            break
+                                            return@awaitEachGesture
                                         }
-                                        val dist = (change.position - startPos).getDistance()
-                                        if (!startedHover && dist > 16f) {
-                                            startedHover = true
-                                            change.consume()
-                                            onStartHoverItem(item, resolveRootPos(change.position))
-                                        } else if (startedHover) {
-                                            change.consume()
-                                            onMoveHoverItem(resolveRootPos(change.position))
+                                        val startPos = longPress.position
+                                        lastRootPos = resolveRootPos(startPos)
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            val change = event.changes.firstOrNull { it.id == down.id }
+                                                ?: event.changes.firstOrNull()
+                                                ?: break
+                                            lastRootPos = resolveRootPos(change.position)
+                                            if (!change.pressed) {
+                                                endedCleanly = true
+                                                if (startedHover) {
+                                                    onEndHoverItem(lastRootPos)
+                                                } else {
+                                                    onLongPressItem(item)
+                                                }
+                                                break
+                                            }
+                                            val dist = (change.position - startPos).getDistance()
+                                            if (!startedHover && dist > 16f) {
+                                                startedHover = true
+                                                change.consume()
+                                                onStartHoverItem(item, lastRootPos)
+                                            } else if (startedHover) {
+                                                change.consume()
+                                                onMoveHoverItem(lastRootPos)
+                                            }
+                                        }
+                                    } finally {
+                                        isPressed = false
+                                        if (touchReported) onTouchActiveChange(false)
+                                        if (startedHover && !endedCleanly) {
+                                            onEndHoverItem(lastRootPos)
                                         }
                                     }
                                 }
@@ -2233,6 +2341,7 @@ private fun HomeGridItemTile(
     isMergeHighlight: Boolean,
     isSelectedForMerge: Boolean,
     modifier: Modifier = Modifier,
+    onTouchActiveChange: (Boolean) -> Unit,
     onTapItem: () -> Unit,
     onLongPressItem: () -> Unit,
     onStartHover: (Offset) -> Unit,
@@ -2302,43 +2411,60 @@ private fun HomeGridItemTile(
                 } else {
                     Modifier.pointerInput(item.id) {
                         awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            isPressed = true
-                            val longPress = awaitLongPressOrCancellation(down.id)
-                            if (longPress == null) {
-                                isPressed = false
-                                val upChange = currentEvent.changes.firstOrNull()
-                                if (upChange != null && !upChange.pressed &&
-                                    (upChange.position - down.position).getDistance() < 20f
-                                ) {
-                                    onTapItem()
-                                }
-                                return@awaitEachGesture
-                            }
+                            var touchReported = false
                             var startedHover = false
-                            val startPos = longPress.position
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id }
-                                    ?: event.changes.firstOrNull()
-                                    ?: break
-                                if (!change.pressed) {
-                                    isPressed = false
-                                    if (startedHover) {
-                                        onEndHover(resolveRootPos(change.position))
-                                    } else {
-                                        onLongPressItem()
+                            var endedCleanly = false
+                            var lastRootPos = Offset.Zero
+                            try {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                isPressed = true
+                                onTouchActiveChange(true)
+                                touchReported = true
+                                lastRootPos = resolveRootPos(down.position)
+                                val longPress = awaitLongPressOrCancellation(down.id)
+                                if (longPress == null) {
+                                    endedCleanly = true
+                                    val upChange = currentEvent.changes.firstOrNull { it.id == down.id }
+                                        ?: currentEvent.changes.firstOrNull()
+                                    if (upChange != null && !upChange.pressed &&
+                                        (upChange.position - down.position).getDistance() < 20f
+                                    ) {
+                                        onTapItem()
                                     }
-                                    break
+                                    return@awaitEachGesture
                                 }
-                                val dist = (change.position - startPos).getDistance()
-                                if (!startedHover && dist > 16f) {
-                                    startedHover = true
-                                    change.consume()
-                                    onStartHover(resolveRootPos(change.position))
-                                } else if (startedHover) {
-                                    change.consume()
-                                    onMoveHover(resolveRootPos(change.position))
+                                val startPos = longPress.position
+                                lastRootPos = resolveRootPos(startPos)
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id }
+                                        ?: event.changes.firstOrNull()
+                                        ?: break
+                                    lastRootPos = resolveRootPos(change.position)
+                                    if (!change.pressed) {
+                                        endedCleanly = true
+                                        if (startedHover) {
+                                            onEndHover(lastRootPos)
+                                        } else {
+                                            onLongPressItem()
+                                        }
+                                        break
+                                    }
+                                    val dist = (change.position - startPos).getDistance()
+                                    if (!startedHover && dist > 16f) {
+                                        startedHover = true
+                                        change.consume()
+                                        onStartHover(lastRootPos)
+                                    } else if (startedHover) {
+                                        change.consume()
+                                        onMoveHover(lastRootPos)
+                                    }
+                                }
+                            } finally {
+                                isPressed = false
+                                if (touchReported) onTouchActiveChange(false)
+                                if (startedHover && !endedCleanly) {
+                                    onEndHover(lastRootPos)
                                 }
                             }
                         }
@@ -2613,17 +2739,15 @@ private fun BadgedHomeIcon(
     accent: Color,
     sizeDp: Float
 ) {
-    val imageBitmap = remember(bitmap) { bitmap?.asImageBitmap() }
     val badgeTextColor = if (accent.luminance() > 0.78f) Color.Black else Color.White
     Box(
         modifier = Modifier.requiredSize(sizeDp.dp)
     ) {
-        if (imageBitmap != null) {
-            Image(
-                bitmap = imageBitmap,
+        if (bitmap != null) {
+            ThemedIconImageView(
+                bitmap = bitmap,
                 contentDescription = label,
-                contentScale = ContentScale.Fit,
-                filterQuality = FilterQuality.High,
+                scaleType = android.widget.ImageView.ScaleType.FIT_CENTER,
                 modifier = Modifier.fillMaxSize().clip(iconShape)
             )
         } else {
